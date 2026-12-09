@@ -1,6 +1,7 @@
 // 화면 UI: 시작 화면, 상단 정보, 생산, 선택 국가·공격, 뉴스, 밸런스 편집기
-import { UNITS, UNIT_KEYS, DEFAULT_BAL, flagOf, josa, WIN_SHARE } from './game.js?v=202609282049';
-import { leaderOf, leaderText, leaderPhoto } from './leaders.js?v=202609282049';
+import { UNITS, UNIT_KEYS, DEFAULT_BAL, flagOf, josa, WIN_SHARE } from './game.js';
+import { leaderOf, leaderText, leaderPhoto } from './leaders.js';
+import { runTutorial } from './tutorial.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -20,6 +21,26 @@ export class UI {
       id: c.a2, name: c.name, flag: flagOf(c.a2), gdp: world.stats[c.a2]?.[0] ?? Math.round(4 + Math.sqrt(c.area) * 0.12),
     })).sort((a, b) => b.gdp - a.gdp);
     this.frac = 0.6;
+    // 아이콘 버튼은 화면 낭독기가 읽을 수 있게 title을 이름으로도 씀
+    document.querySelectorAll('button[title]:not([aria-label])').forEach((b) => b.setAttribute('aria-label', b.title));
+    // 도움말: 메인 메뉴·게임 중 어디서든 바깥·닫기·Esc로 닫힘
+    const help = $('#help');
+    help.setAttribute('role', 'dialog'); help.setAttribute('aria-label', '조작법');
+    help.onclick = (e) => { if (e.target === help || !e.target.closest('button')) help.hidden = true; };
+    $('#help-close').onclick = () => { help.hidden = true; };
+    $('#help-tut').onclick = () => { help.hidden = true; if (this.game) runTutorial({ pause: (on) => this.api?.pause(on) }); else this.pendingTutorial = true; };
+    $('#m-credits').onclick = () => { $('#credits').hidden = false; $('#cr-close').focus(); };
+    $('#cr-close').onclick = () => { $('#credits').hidden = true; };
+    $('#credits').onclick = (e) => { if (e.target.id === 'credits') $('#credits').hidden = true; };
+  }
+
+  // 열려 있는 창(도움말·설정·출처·밸런스) 하나를 닫음. 닫은 게 있으면 true
+  closeTopModal() {
+    for (const id of ['help', 'credits', 'settings', 'balance']) {
+      const el = document.getElementById(id);
+      if (el && !el.hidden) { el.hidden = true; if (id === 'balance') this.refresh(); if (!$('#menu').hidden) $('#m-new').focus(); return true; }
+    }
+    return false;
   }
 
   // ---------- 메인 메뉴 ----------
@@ -36,13 +57,17 @@ export class UI {
     cont.onclick = () => { el.hidden = true; o.onContinue(); };
     $('#m-new').onclick = () => { el.hidden = true; o.onNew(); };
     $('#m-settings').onclick = () => this.openSettings(o);
-    $('#m-help').onclick = () => { $('#help').hidden = false; };
+    $('#m-help').onclick = () => { $('#help').hidden = false; $('#help-close').focus(); };
+    (cont.disabled ? $('#m-new') : cont).focus();
   }
 
   openSettings(o) {
     const el = $('#settings'); el.hidden = false;
     const st = o.getSettings();
     $('#set-quality').value = st.quality; $('#set-ui').value = String(st.ui);
+    $('#set-contrast').checked = !!st.contrast; $('#set-calm').checked = !!st.calm;
+    $('#set-contrast').onchange = (e) => o.applySettings({ contrast: e.target.checked });
+    $('#set-calm').onchange = (e) => o.applySettings({ calm: e.target.checked });
     $('#set-quality').onchange = (e) => o.applySettings({ quality: e.target.value });
     $('#set-ui').onchange = (e) => o.applySettings({ ui: +e.target.value });
     const sd = this.sound;
@@ -53,6 +78,7 @@ export class UI {
       $('#set-sfx').oninput = (e) => sd.setPref('sfx', +e.target.value);
     }
     $('#set-close').onclick = () => { el.hidden = true; };
+    $('#set-quality').focus();
   }
 
   togglePause(force) {
@@ -63,7 +89,8 @@ export class UI {
     $('#p-resume').onclick = () => this.togglePause(false);
     $('#p-save').onclick = () => { const ok = this.api.save(); $('#p-save-info').textContent = ok ? '저장했습니다 ✓ (' + new Date().toLocaleTimeString('ko-KR') + ')' : '저장하지 못했습니다 (브라우저 저장 공간 확인)'; };
     $('#p-settings').onclick = () => this.openSettings(this.api);
-    $('#p-help').onclick = () => { $('#help').hidden = false; };
+    $('#p-help').onclick = () => { $('#help').hidden = false; $('#help-close').focus(); };
+    $('#p-resume').focus();
     $('#p-quit').onclick = () => this.api.quit();
   }
 
@@ -124,10 +151,10 @@ export class UI {
     $('#log-toggle').onclick = () => $('#log').classList.toggle('open');
     this.bindSound();
     $('#menu-btn').onclick = () => this.togglePause(true);
-    $('#help-btn').onclick = () => { $('#help').hidden = !$('#help').hidden; };
-    $('#help').onclick = () => { $('#help').hidden = true; };
+    $('#help-btn').onclick = () => { $('#help').hidden = !$('#help').hidden; if (!$('#help').hidden) $('#help-close').focus(); };
     $('#info-close').onclick = () => api.select(null);
     this.refresh();
+    if (this.pendingTutorial) { this.pendingTutorial = false; setTimeout(() => runTutorial({ pause: (on) => api.pause(on) }), 1500); }
   }
 
   bindSound() {

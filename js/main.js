@@ -1,21 +1,23 @@
 import * as THREE from 'three';
-import { leaderText, leaderPhoto } from './leaders.js?v=202609282049';
-import { playFinale } from './finale.js?v=202609282049';
+import { leaderText, leaderPhoto } from './leaders.js';
+import { playFinale } from './finale.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { Game, UNITS } from './game.js?v=202609282049';
-import { WorldMap, LAND_H } from './map.js?v=202609282049';
-import { makeUnit, makeFlag, flagTime, setNationInfo, prewarm, makeInstanced } from './models.js?v=202609282049';
-import { FX, setParticleBudget } from './fx.js?v=202609282049';
-import { makeArrow, computeFront, FrontLine } from './warfx.js?v=202609282049';
-import { WarMap, precomputeBorders } from './warmap.js?v=202609282049';
-import { Minimap } from './minimap.js?v=202609282049';
-import { Garrisons } from './garrison.js?v=202609282049';
-import { UI } from './ui.js?v=202609282049';
-import { Sound } from './audio.js?v=202609282049';
+import { Game, UNITS } from './game.js';
+import { WorldMap, LAND_H } from './map.js';
+import { makeUnit, makeFlag, flagTime, setNationInfo, prewarm, makeInstanced } from './models.js';
+import { FX, setParticleBudget } from './fx.js';
+import { makeArrow, computeFront, FrontLine } from './warfx.js';
+import { WarMap, precomputeBorders } from './warmap.js';
+import { Minimap } from './minimap.js';
+import { Garrisons } from './garrison.js';
+import { UI } from './ui.js';
+import { Sound } from './audio.js';
+import { runTutorial, tutorialDone } from './tutorial.js';
+import { VERSION } from './config.js';
 
 const U = 0.2; // 유닛 크기 배율(지도 단위) — 도시 모형보다 작게
-const world = await fetch('data/world.json?v=202609282049').then((r) => r.json());
+const world = await fetch('data/world.json?v=20261209a').then((r) => r.json());
 
 // ---------- 렌더러·장면 ----------
 // 폰·태블릿 판별: 화면을 손가락으로 조작하는 기기
@@ -80,7 +82,7 @@ function sfxAt(x, z, always = false) {
 }
 // 화면 흔들림
 let shake = 0;
-function shakeAt(x, z, amt) { const [v] = sfxAt(x, z); shake = Math.min(1.2, shake + amt * v); }
+function shakeAt(x, z, amt) { if (settings.calm) return; const [v] = sfxAt(x, z); shake = Math.min(1.2, shake + amt * v); }
 
 setNationInfo(new Map(world.countries.map((c) => [c.a2, { lon: c.lon, lat: c.lat }])));
 const KR = world.countries.find((c) => c.a2 === 'KR');
@@ -155,9 +157,13 @@ function applySettings(ns) {
   const sz = q === 'high' ? 2048 : q === 'low' ? 512 : 1024;
   if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); sun.shadow.map?.dispose(); sun.shadow.map = null; }
   window.__uiMult = +settings.ui || 1;
+  document.documentElement.classList.toggle('hc', !!settings.contrast); // 고대비
+  document.documentElement.classList.toggle('calm', !!settings.calm);   // 움직임 줄이기
+  if (settings.calm) { controls.autoRotate = false; shake = 0; }
   lastW = 0; // UI 배율 다시 계산
 }
 applySettings({});
+document.getElementById('m-ver').textContent = 'v' + VERSION;
 
 // 메인 메뉴 → 새 게임(나라 선택) 또는 이어하기
 ui.showMenu({
@@ -232,6 +238,7 @@ function startGame(opts, saved) {
     newGame: () => { location.hash = 'new'; location.reload(); },
   });
   ui.setSpeed(1);
+  if (!saved && !tutorialDone()) setTimeout(() => runTutorial({ pause: (on) => { if (on) { speedBeforePause = speed || speedBeforePause; speed = 0; } else speed = speedBeforePause || 1; ui.setSpeed(speed); } }), 1600);
   ui.setThumbs(renderThumbs(game.nations.get(opts.player)));
   const me = game.nations.get(opts.player);
   const c = game.territories[me.capital];
@@ -561,7 +568,9 @@ function select(i) {
   map.outline(i, t.owner === ui.me.id ? 0x7fd0ff : 0xffd24a);
 }
 addEventListener('keydown', (e) => {
-  if (!game || e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape' && ui.closeTopModal()) { e.preventDefault(); return; } // 열린 창이 있으면 먼저 닫음
+  if (!game || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space' && e.target.tagName === 'BUTTON') return; // 버튼에 초점이 있을 땐 Space = 그 버튼 누르기
   if (e.code === 'Space') { speed = speed ? 0 : 1; ui.setSpeed(speed); e.preventDefault(); }
   if (e.key === '1' || e.key === '2' || e.key === '3') { speed = [1, 2, 4][+e.key - 1]; ui.setSpeed(speed); }
   if (e.key === 'Escape') { if (ui.sel != null) select(null); else ui.togglePause(); }

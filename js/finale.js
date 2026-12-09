@@ -1,5 +1,5 @@
 // 세계 정복 피날레: 승리한 지도자 대관식 → 업적 → 각국 지도자 복종 의식 → 불꽃놀이
-import { leaderOf, leaderPhoto } from './leaders.js?v=202609282049';
+import { leaderOf, leaderPhoto } from './leaders.js';
 
 const wait = (ms, skip) => new Promise((r) => { const t = setTimeout(r, ms); skip.list.push(() => { clearTimeout(t); r(); }); });
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -30,8 +30,8 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
       ['🎖️', `병력 ${Math.round(stats.built).toLocaleString()} 양성`, '역사상 가장 강한 군대를 길렀습니다'],
     ];
 
-    // 복종하는 지도자: 경제 규모 순 (사진 있는 지도자 우선)
-    const vassals = others.filter((n) => leaderOf(n.id)).sort((a, b) => (!!leaderPhoto(b.id) - !!leaderPhoto(a.id)) || b.gdp - a.gdp).slice(0, mobile ? 12 : 18);
+    // 충성을 맹세하는 나라: 경제 규모 순 (개인판은 사진 있는 지도자 우선, 판매판은 국기·국명만 — 실존 인물 비표시)
+    const vassals = others.slice().sort((a, b) => (!!leaderPhoto(b.id) - !!leaderPhoto(a.id)) || b.gdp - a.gdp).slice(0, mobile ? 12 : 18);
 
     const el = document.createElement('div');
     el.id = 'finale';
@@ -51,7 +51,7 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
         <ul class="fn-deeds">${deeds.map(([i, h, s]) => `<li><i>${i}</i><div><b>${esc(h)}</b><small>${esc(s)}</small></div></li>`).join('')}</ul>
         <div class="fn-court">
           <div class="fn-oath"></div>
-          <div class="fn-vassals">${vassals.map((n) => { const l = leaderOf(n.id); return `<div class="fn-v"><div class="fn-body">${face(n, 'fn-vface')}<span class="fn-knee"></span></div><b>${n.flag} ${esc(l[1])}</b><small>${esc(n.name)} ${esc(l[0])}</small></div>`; }).join('')}</div>
+          <div class="fn-vassals">${vassals.map((n) => { const l = leaderOf(n.id); return `<div class="fn-v"><div class="fn-body">${face(n, 'fn-vface')}<span class="fn-knee"></span></div><b>${l ? `${n.flag} ${esc(l[1])}` : esc(n.name)}</b><small>${esc(l ? `${n.name} ${l[0]}` : '사절단')}</small></div>`; }).join('')}</div>
         </div>
         <div class="fn-end"><button class="primary fn-go">전쟁 기록 보기</button></div>
       </div>`;
@@ -96,7 +96,7 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
       const lis = el.querySelectorAll('.fn-deeds li');
       for (const li of lis) { if (skip.on) return; li.classList.add('on'); li.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); sound?.medal?.(); await wait(650, skip); }
       await wait(1400, skip); step('s4');
-      $('.fn-oath').textContent = `세계 각국 지도자들이 ${who} 황제 앞에 무릎을 꿇습니다`;
+      $('.fn-oath').textContent = L ? `세계 각국 지도자들이 ${who} 황제 앞에 무릎을 꿇습니다` : `세계 각국 사절단이 ${who} 황제 앞에 예를 갖춥니다`;
       await wait(1200, skip);
       const vs = el.querySelectorAll('.fn-v');
       for (let i = 0; i < vs.length; i++) {

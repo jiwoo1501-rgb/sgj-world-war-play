@@ -1,13 +1,18 @@
 /* 세계정복 — 대전략 게임 UI (금테 금속 패널 · 사령부 계기판 스타일) */
+/* 글꼴은 게임 폴더에 포함(SIL OFL 1.1) — 인터넷 없이도 같은 모양 */
+@font-face { font-family: 'Black Han Sans'; src: url('../fonts/BlackHanSans-Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../fonts/Rajdhani-Medium.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../fonts/Rajdhani-SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../fonts/Rajdhani-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
 :root {
   --bg: #060b11;
   --panel-a: rgba(20, 29, 40, 0.94); --panel-b: rgba(9, 14, 21, 0.96);
   --gold: #c9a45c; --gold-2: #f2d88f; --gold-3: #8a6a2e;
   --line: rgba(201, 164, 92, 0.3); --line-soft: rgba(160, 190, 220, 0.12);
   --text: #e8edf2; --muted: #93a2b2; --accent: #3d8bff; --good: #54d38a; --bad: #ff5b4a; --warn: #ffb547;
-  --display: 'Black Han Sans', 'Noto Sans KR', sans-serif;
-  --body: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
-  --num: 'Rajdhani', 'Noto Sans KR', sans-serif;
+  --display: 'Black Han Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+  --body: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', system-ui, -apple-system, sans-serif;
+  --num: 'Rajdhani', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -435,3 +440,36 @@ tr.focus { background: rgba(242,216,143,0.1); }
 .fn-end .primary { font-size: 17px; padding: 10px 26px; }
 @media (prefers-reduced-motion: reduce) { #finale .fn-rays { animation: none; } }
 @media (max-width: 600px) { .fn-vassals { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 4px; } .fn-vface { width: 52px; height: 52px; } .fn-deeds li { padding: 7px 10px; } .fn-deeds b { font-size: 15px; } }
+
+/* ---- 1.1 품질 개선 (2026-12-09) ---- */
+/* 메뉴 하단 출처 링크 */
+.linkish { background: none; border: 0; padding: 2px 0; color: var(--gold-2); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.linkish:hover:not(:disabled) { background: none; color: #fff; }
+/* 출처 창 */
+.credits-card { max-height: min(86vh, 760px); display: flex; flex-direction: column; }
+.cr-body { overflow: auto; padding-right: 6px; font-size: 14px; line-height: 1.6; touch-action: pan-y; }
+.cr-body h3 { margin: 14px 0 4px; font-size: 14px; color: var(--gold); letter-spacing: 1px; }
+.cr-body ul { margin: 0; padding-left: 18px; }
+.cr-body p { margin: 4px 0; }
+/* 도움말 하단 버튼 */
+.help-card .center-row { margin-top: 12px; gap: 10px; }
+/* 첫 게임 안내 */
+#tut { position: fixed; inset: 0; z-index: 80; }
+#tut .tut-hole { position: fixed; border: 2px solid var(--gold-2); border-radius: 8px; box-shadow: 0 0 0 9999px rgba(3, 7, 12, 0.66), 0 0 24px rgba(242, 216, 143, 0.6); pointer-events: none; transition: all .25s ease; }
+#tut .tut-box { position: fixed; background: linear-gradient(180deg, var(--panel-a), var(--panel-b)); border: 1px solid var(--gold); border-radius: 8px; padding: 16px 18px; box-shadow: 0 14px 40px rgba(0,0,0,0.6); }
+#tut .tut-n { color: var(--gold); font-family: var(--num); font-weight: 700; letter-spacing: 2px; font-size: 12px; }
+#tut h3 { margin: 4px 0 6px; font-family: var(--display); font-weight: 400; font-size: 22px; color: var(--gold-2); }
+#tut p { margin: 0 0 14px; font-size: 15px; line-height: 1.6; }
+#tut .tut-btns { display: flex; gap: 8px; justify-content: flex-end; }
+#tut .tut-skip { margin-right: auto; }
+#tut .primary { font-size: 16px; padding: 8px 20px; }
+/* 고대비 */
+html.hc { --muted: #c9d4df; --line: rgba(242, 216, 143, 0.75); --line-soft: rgba(220, 235, 250, 0.45); --panel-a: rgba(8, 12, 18, 0.98); --panel-b: rgba(2, 4, 8, 0.99); }
+html.hc .nlabel, html.hc .elabel { text-shadow: 0 0 3px #000, 0 0 3px #000; }
+html.hc button:focus-visible, html.hc input:focus-visible, html.hc select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+/* 움직임 줄이기 */
+html.calm * { transition-duration: 0s !important; animation-duration: 0.001s !important; animation-iteration-count: 1 !important; }
+/* 좁은 폰: 나라 고르기 카드 글자가 세로로 쪼개지지 않게 */
+@media (max-width: 480px) {
+  #nation-list .nation-opt small { display: block; white-space: normal; word-break: keep-all; }
+}

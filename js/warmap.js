@@ -216,12 +216,12 @@ export class WarMap {
     h = Math.min(h, 9);
     // 캔버스에 글자 그리기 (넓은 자간)
     const cv = document.createElement('canvas'); const ctx = cv.getContext('2d');
-    const fs = 120; ctx.font = `800 ${fs}px "Noto Sans KR", sans-serif`;
+    const fs = 120; ctx.font = `800 ${fs}px "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif`;
     const spacing = fs * 0.28;
     const widths = [...name].map((ch) => ctx.measureText(ch).width);
     const tw = widths.reduce((s, w) => s + w, 0) + spacing * (chars - 1);
     cv.width = Math.ceil(tw + 40); cv.height = Math.ceil(fs * 1.4);
-    ctx.font = `800 ${fs}px "Noto Sans KR", sans-serif`; ctx.textBaseline = 'middle';
+    ctx.font = `800 ${fs}px "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif`; ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round'; ctx.lineWidth = 14; ctx.strokeStyle = 'rgba(10,14,20,0.55)'; ctx.fillStyle = n.isPlayer ? 'rgba(235,245,255,0.92)' : 'rgba(245,240,230,0.82)';
     let x = 20;
     [...name].forEach((ch, i) => { ctx.strokeText(ch, x, cv.height / 2); ctx.fillText(ch, x, cv.height / 2); x += widths[i] + spacing; });
