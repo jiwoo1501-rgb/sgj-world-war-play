@@ -80,7 +80,7 @@ export class Game {
       const mil = s ? s[2] : 3 + Math.sqrt(c.area) / 90;
       const tech = s ? s[3] : 0.72;
       hue = (hue + 137.508) % 360;
-      const bal = { ...DEFAULT_BAL, ...(this.opts.balance?.[nid] || {}) };
+      const bal = { ...DEFAULT_BAL }; { const ob = this.opts.balance?.[nid]; if (ob && typeof ob === 'object') for (const k in bal) if (typeof ob[k] === 'number' && Number.isFinite(ob[k]) && ob[k] >= 0) bal[k] = ob[k]; } // 숫자가 아닌 값·음수는 무시
       const color = PALETTE[nid] || `hsl(${hue.toFixed(0)}, ${40 + (hue % 25)}%, ${50 + (hue % 12)}%)`;
       const provs = c.provs.map((i) => T[i]);
       const cap = provs.find((t) => t.cap) || provs[0];
@@ -279,6 +279,8 @@ export class Game {
       return;
     }
     if (e.state === 'battle') {
+      // 안정성 회차(12-10): 싸우는 도중 본국이 멸망한 원정군은 해산 (이동 중과 같은 처리). 전엔 그대로 싸워 이기면 «멸망한 나라»가 땅을 가진 채 남았음
+      if (!A.alive) { e.state = 'done'; return; }
       const D = this.nations.get(T.owner);
       if (T.owner === e.owner || !D.alive) { this.returnHome(e); return; }
       e.battleT += dt;
@@ -361,15 +363,27 @@ export class Game {
     this.t = s.t; this.day = s.day; this.peace = 0;
     s.owners.forEach((o, i) => { if (this.territories[i]) this.territories[i].owner = o; });
     this.invalidateOwn();
-    for (const [id, d] of Object.entries(s.nations)) {
-      const n = this.nations.get(id); if (!n) continue;
-      Object.assign(n, { gold: d.gold, units: d.units, alive: d.alive, capital: d.capital, bal: { ...DEFAULT_BAL, ...d.bal }, hostile: new Map(d.hostile), coastal: d.coastal, busy: 0, upg: { cap: 0, tech: 0, ...(d.upg || {}) }, capBonus: d.capBonus || 0, tech: d.tech ?? n.tech });
+    // 안정성 회차(12-10): 저장본 값이 빠졌거나 숫자가 아니면 기본값으로 (전엔 units가 없는 나라 하나로 매 프레임 예외, 자금 NaN이 화면에 그대로 나옴)
+    const num = (v, def, min = -Infinity) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : def);
+    for (const [id, d] of Object.entries(s.nations || {})) {
+      const n = this.nations.get(id); if (!n || !d || typeof d !== 'object') continue;
+      const units = {}; for (const k of UNIT_KEYS) units[k] = num(d.units?.[k], 0, 0);
+      const upg = { cap: Math.min(UPGRADES.cap.max, num(d.upg?.cap, 0, 0)), tech: Math.min(UPGRADES.tech.max, num(d.upg?.tech, 0, 0)) };
+      const bal = { ...DEFAULT_BAL }; for (const k in bal) bal[k] = num(d.bal?.[k], bal[k], 0);
+      Object.assign(n, { gold: num(d.gold, n.gold, 0), units, alive: d.alive !== false, capital: d.capital, bal, hostile: new Map(Array.isArray(d.hostile) ? d.hostile.filter((h) => Array.isArray(h) && this.nations.has(h[0])) : []), coastal: !!d.coastal, busy: 0, upg, capBonus: num(d.capBonus, 0, 0), tech: num(d.tech, n.tech, 0.01) });
     }
-    this.wars = new Map(s.wars.map((w) => [this.warKey(w.a, w.b), w]));
-    this.truces = new Map(s.truces || []);
-    this.stats = { ...this.stats, ...s.stats };
-    this.missions = s.missions;
-    this.goals = s.goals || null; this.practice = !!s.practice; this.lastLoss = s.lastLoss || null; // 옛 저장(1.2.x)에는 없음 → 기본값
+    // 땅과 생사·수도가 어긋난 저장본 바로잡기: 땅이 없으면 멸망, (옛 판의 «멸망했는데 땅이 남은 나라»는) 땅이 있으면 살아 있음, 수도는 자기 땅이어야 함
+    for (const n of this.nations.values()) {
+      const mine = this.owned(n.id);
+      n.alive = mine.length > 0;
+      if (n.alive && this.territories[n.capital]?.owner !== n.id) n.capital = [...mine].sort((a, b) => b.gdp - a.gdp)[0].idx;
+      if (n.alive) n.coastal = n.coastal || mine.some((t) => t.coastal);
+    }
+    this.wars = new Map((Array.isArray(s.wars) ? s.wars : []).filter((w) => w && this.nations.get(w.a)?.alive && this.nations.get(w.b)?.alive && w.a !== w.b).map((w) => [this.warKey(w.a, w.b), { a: w.a, b: w.b, since: num(w.since, this.day), last: num(w.last, this.day) }]));
+    this.truces = new Map((Array.isArray(s.truces) ? s.truces : []).filter((x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1])));
+    for (const [k, v] of Object.entries(s.stats && typeof s.stats === 'object' ? s.stats : {})) if (Number.isFinite(v)) this.stats[k] = v;
+    this.missions = s.missions && Number.isInteger(s.missions.i) && s.missions.i >= 0 ? s.missions : undefined; // 깨졌으면 작전 목표를 지금 상태에서 다시 맞춤(campaign.js)
+    this.goals = s.goals && typeof s.goals === 'object' ? s.goals : null; this.practice = !!s.practice; this.lastLoss = s.lastLoss && typeof s.lastLoss === 'object' ? s.lastLoss : null; // 옛 저장(1.2.x)에는 없음 → 기본값
     for (const n of this.nations.values()) this.recalcCap(n);
   }
 

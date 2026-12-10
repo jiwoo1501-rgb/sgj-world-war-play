@@ -70,9 +70,15 @@ let data = null;
 export function getMeta() {
   if (data) return data;
   try { data = { ...blank(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { data = blank(); }
-  if (typeof data.xp !== 'number' || !isFinite(data.xp)) data.xp = 0;
-  for (const k of ['ach', 'stars', 'scen', 'bits', 'best']) if (!data[k] || typeof data[k] !== 'object') data[k] = blank()[k];
+  if (typeof data.xp !== 'number' || !isFinite(data.xp) || data.xp < 0) data.xp = 0;
+  for (const k of ['ach', 'stars', 'scen', 'bits', 'best']) if (!data[k] || typeof data[k] !== 'object' || Array.isArray(data[k])) data[k] = blank()[k];
   if (!Array.isArray(data.runs)) data.runs = [];
+  // 안정성 회차(12-10): 값 범위까지 맞춤. 전엔 ★ 값이 3을 넘거나 전적 줄이 null이면 전적 화면·새 게임 화면이 예외로 안 열렸음('☆'.repeat(음수))
+  const int = (v, max) => Math.max(0, Math.min(max, Number.isFinite(+v) ? Math.floor(+v) : 0));
+  for (const k of ['stars', 'scen']) for (const id in data[k]) data[k][id] = int(data[k][id], 3);
+  for (const id in data.bits) data.bits[id] = int(data.bits[id], 7);
+  data.runs = data.runs.filter((r) => r && typeof r === 'object' && !Array.isArray(r)).slice(0, 10);
+  data.best = { share: Number.isFinite(data.best.share) ? data.best.share : 0, day: Number.isFinite(data.best.day) ? data.best.day : 0 };
   return data;
 }
 export function saveMeta() { try { localStorage.setItem(KEY, JSON.stringify(getMeta())); return true; } catch { return false; } } // 저장 못 해도 게임은 계속
@@ -100,6 +106,7 @@ export class Meta {
     this.data = getMeta();
     const g = game;
     g.goals ||= {};
+    if (typeof g.goals.start !== 'object') g.goals.start = null; if (!Number.isFinite(g.goals.xp)) g.goals.xp = 0; if (!Array.isArray(g.goals.newAch)) g.goals.newAch = []; // 깨진 저장본 대비
     // 판 시작 시점 기록 (옛 저장을 이어하면 지금 상태가 기준이 됨)
     g.goals.start ||= { prov: g.owned(me.id).length, rank: econRank(g, me.id), share: g.gdpShare(me.id), income: g.income(me), day: g.day, elim: g.stats.eliminated, capitals: g.stats.capitals, lost: g.stats.lost, seaCaps: g.stats.seaCaps || 0, annexed: g.stats.annexed || 0, truces: g.stats.truces || 0 };
     g.goals.xp ||= 0; g.goals.newAch ||= []; g.goals.runId ||= Date.now();

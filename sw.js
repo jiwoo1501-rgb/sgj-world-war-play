@@ -1,7 +1,7 @@
 // 오프라인 실행용 서비스 워커
 // - 게임 파일(같은 주소): 처음 한 번 받아 두고, 이후엔 저장본을 먼저 쓰고 뒤에서 새 판으로 갱신
 // - 글꼴은 fonts/ 폴더에 포함되어 있어 외부 요청 없음
-const VER = 'sgj-20261210g';
+const VER = 'sgj-20261210h';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css', 'data/world.m.json', 'data/world.rings.bin', 'vendor/three.module.min.js',
   'vendor/addons/controls/MapControls.js', 'vendor/addons/controls/OrbitControls.js', 'vendor/addons/renderers/CSS2DRenderer.js',

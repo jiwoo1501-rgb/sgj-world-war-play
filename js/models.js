@@ -712,9 +712,23 @@ export function geometry(type, nationColor, nid) {
     const g = baseGeometry(type, nid).clone();
     const col = new THREE.Color(nationColor), c = g.attributes.color, t = g.attributes.tint;
     for (let i = 0; i < t.count; i++) if (t.getX(i) > 0.5) { c.setXYZ(i, col.r, col.g, col.b); t.setX(i, 0); }
-    cache.set(key, g);
+    cache.set(key, g); baked.add(key);
   }
   return cache.get(key);
+}
+// 안정성 회차(12-10): 국가색을 구운 모델은 «나라 × 종류»마다 하나씩(개당 약 0.3MB, 그래픽 메모리에도 같은 크기) 쌓이기만 했음
+//  — 전장을 옮겨 다니며 100초 보면 장면에 없는 모델만 266개·81MB(실측). 장면에서 안 쓰는 오래된 것부터 지움(다시 필요하면 새로 만듦)
+const baked = new Set();
+export function trimUnitCache(scene, keep = 120) {
+  if (baked.size <= keep) return 0;
+  const used = new Set(); scene.traverse((o) => { if (o.geometry) used.add(o.geometry); });
+  let n = 0;
+  for (const key of baked) {
+    const g = cache.get(key); if (g && used.has(g)) continue;
+    cache.delete(key); baked.delete(key); g?.dispose(); n++;
+    if (baked.size <= keep) break;
+  }
+  return n;
 }
 // 쉬는 틈에 미리 만들어 두기 (처음 등장할 때 끊기지 않게)
 export function prewarm(nids, color = '#888888') {

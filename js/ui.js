@@ -42,8 +42,23 @@ const fmt = (v) => v >= 1e4 ? (v / 1e3).toFixed(0) + 'k' : v >= 1000 ? (v / 1e3)
 const pick3 = (a, seed = 0) => a[Math.abs(Math.floor(seed)) % a.length];
 const BAL_KEY = 'sgj-balance-v1';
 
+// 안정성 회차(12-10): 저장·불러온 밸런스 값을 범위 안 숫자로 맞춤. 전엔 '{}'·숫자·nations:null 이 저장돼 있으면 밸런스 창과 새 게임이 예외로 멈췄고, 배율 0·글자가 들어가면 병력이 NaN이 됐음
+const BAL_RANGE = { eco: [0.1, 10], atk: [0.1, 10], def: [0.1, 10], troops: [0.1, 10], aggr: [0, 5], gold: [0, 100000] };
+const balNum = (v, [min, max], def) => (typeof v === 'number' && isFinite(v) ? Math.min(max, Math.max(min, v)) : def);
+export function cleanBalance(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) b = {};
+  const src = b.nations && typeof b.nations === 'object' && !Array.isArray(b.nations) ? b.nations : {};
+  b.nations = {};
+  for (const [id, v] of Object.entries(src)) {
+    if (!v || typeof v !== 'object') continue;
+    const o = {}; for (const k in BAL_RANGE) if (k in v) { const x = balNum(v[k], BAL_RANGE[k], null); if (x != null) o[k] = x; }
+    if (Object.keys(o).length) b.nations[id] = o;
+  }
+  b.aggr = balNum(b.aggr, [0, 5], 1); b.playerFocus = balNum(b.playerFocus, [0, 5], 1);
+  return b;
+}
 export function loadBalance() {
-  try { return JSON.parse(localStorage.getItem(BAL_KEY)) || { nations: {}, aggr: 1, playerFocus: 1 }; } catch { return { nations: {}, aggr: 1, playerFocus: 1 }; }
+  try { return cleanBalance(JSON.parse(localStorage.getItem(BAL_KEY))); } catch { return cleanBalance(null); }
 }
 function saveBalance(b) { try { localStorage.setItem(BAL_KEY, JSON.stringify(b)); } catch {} }
 
@@ -640,8 +655,8 @@ export class UI {
     const b = this.bal;
     const fields = [['eco', '경제력', 0.1, 10, 0.1], ['atk', '공격력', 0.1, 10, 0.1], ['def', '방어력', 0.1, 10, 0.1], ['troops', '병력', 0.1, 10, 0.1], ['aggr', 'AI 호전성', 0, 5, 0.1], ['gold', '추가 자금', 0, 100000, 100]];
     $('#g-aggr').value = b.aggr ?? 1; $('#g-focus').value = b.playerFocus ?? 1;
-    $('#g-aggr').oninput = (e) => { b.aggr = +e.target.value; if (this.game) { this.game.opts.aggr = b.aggr; this.markPractice(); } saveBalance(b); };
-    $('#g-focus').oninput = (e) => { b.playerFocus = +e.target.value; if (this.game) { this.game.opts.playerFocus = b.playerFocus; this.markPractice(); } saveBalance(b); };
+    $('#g-aggr').oninput = (e) => { b.aggr = balNum(+e.target.value, [0, 5], 1); if (this.game) { this.game.opts.aggr = b.aggr; this.markPractice(); } saveBalance(b); };
+    $('#g-focus').oninput = (e) => { b.playerFocus = balNum(+e.target.value, [0, 5], 1); if (this.game) { this.game.opts.playerFocus = b.playerFocus; this.markPractice(); } saveBalance(b); };
     const tbody = $('#bal-rows');
     const render = (q = '') => {
       tbody.innerHTML = '';
@@ -672,12 +687,13 @@ export class UI {
     };
     $('#bal-import').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { const j = JSON.parse(await f.text()); Object.assign(b, j); b.nations ||= {}; saveBalance(b); Object.keys(b.nations).forEach((id) => this.applyBal(id)); this.markPractice(); render(); this.toast('밸런스를 불러왔습니다'); } catch { this.toast('파일을 읽을 수 없습니다'); }
+      try { const j = JSON.parse(await f.text()); if (!j || typeof j !== 'object' || Array.isArray(j)) throw 0; Object.assign(b, j); cleanBalance(b); saveBalance(b); Object.keys(b.nations).forEach((id) => this.applyBal(id)); this.markPractice(); render(); this.toast('밸런스를 불러왔습니다'); } catch { this.toast('파일을 읽을 수 없습니다'); }
     };
   }
 
   setBal(id, k, v) {
-    const b = this.bal; b.nations[id] = { ...(b.nations[id] || {}), [k]: v };
+    const b = this.bal; v = balNum(v, BAL_RANGE[k] || [0, 1e9], DEFAULT_BAL[k] ?? 1); // 빈 칸·범위 밖 값은 범위 안으로
+    b.nations[id] = { ...(b.nations[id] || {}), [k]: v };
     saveBalance(b); this.applyBal(id); this.markPractice();
   }
 
@@ -687,7 +703,7 @@ export class UI {
     if (!n) return;
     const nb = { ...DEFAULT_BAL, ...(this.bal.nations[id] || {}) };
     const ratio = nb.troops / n.bal.troops;
-    if (ratio > 1) for (const k of UNIT_KEYS) n.units[k] *= ratio;
+    if (ratio > 1 && isFinite(ratio)) for (const k of UNIT_KEYS) n.units[k] *= ratio; // 0에서 올리는 경우(무한대)는 곱하지 않음
     if (nb.gold > n.bal.gold) n.gold += nb.gold - n.bal.gold;
     n.bal = nb;
   }

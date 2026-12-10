@@ -9,8 +9,14 @@ const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function loadPref() {
-  try { return { music: 0.55, sfx: 0.8, muted: false, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
-  catch { return { music: 0.55, sfx: 0.8, muted: false }; }
+  const def = { music: 0.55, sfx: 0.8, muted: false };
+  try {
+    // 안정성 회차(12-10): 숫자가 아닌 값이 저장돼 있으면 기본값으로 (전엔 첫 터치에서 setTargetAtTime 예외 → 배경음악이 시작되지 않았음)
+    const p = { ...def, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') };
+    for (const k of ['music', 'sfx']) p[k] = typeof p[k] === 'number' && isFinite(p[k]) ? clamp(p[k], 0, 1) : def[k];
+    p.muted = p.muted === true;
+    return p;
+  } catch { return def; }
 }
 
 // 코드 진행 (근음 midi, 구성음 midi)
@@ -82,7 +88,7 @@ export class Sound {
     this.musicBus.gain.setTargetAtTime(p.music * 2.2, t, 0.1);
     this.sfxBus.gain.setTargetAtTime(p.sfx, t, 0.05);
   }
-  setPref(k, v) { this.pref[k] = v; try { localStorage.setItem(PREF_KEY, JSON.stringify(this.pref)); } catch {} this.applyPref(); }
+  setPref(k, v) { if (k !== 'muted') v = isFinite(v) ? clamp(+v, 0, 1) : this.pref[k]; this.pref[k] = v; try { localStorage.setItem(PREF_KEY, JSON.stringify(this.pref)); } catch {} this.applyPref(); }
   setIntensity(v) { this.target = clamp(v, 0, 1); }
 
   // ---------- 공통 부품 ----------
@@ -109,7 +115,7 @@ export class Sound {
     this.smp = {};
     for (const n of SAMPLES) {
       fetch(`sfx/${n}.mp3`).then((r) => r.arrayBuffer())
-        .then((b) => new Promise((ok, no) => this.ctx.decodeAudioData(b, ok, no)))
+        .then((b) => new Promise((ok, no) => { this.ctx.decodeAudioData(b, ok, no)?.catch?.(() => {}); }))
         .then((buf) => { this.smp[n] = buf; }).catch(() => {});
     }
   }
@@ -125,7 +131,7 @@ export class Sound {
   }
   whistle(vol = 1, pan = 0) { // 날아오는 포탄 소리
     if (vol < 0.15 || !this.ok('whis', 0.5)) return;
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.2, 0);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.2, 0);
     const s = c.createOscillator(); s.type = 'sine';
     s.frequency.setValueAtTime(2300, t); s.frequency.exponentialRampToValueAtTime(650, t + 0.9);
     const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.1 * vol, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
@@ -134,7 +140,8 @@ export class Sound {
 
   // ---------- 효과음 (사실감: 거리 필터 + 지연 + 야외 메아리 + 여러 층) ----------
   // vol이 작을수록 멀리 있는 소리 → 고음이 깎이고 늦게 들리며 울림이 커진다
-  voice(vol, pan, rev = 0.25, echo = 0.2) {
+  // (안정성 회차 12-10: 이름이 voice였는데 아래 참모 목소리 voice(who, text)와 겹쳐 덮어써져, 소리가 켜진 뒤 전투 효과음마다 예외가 났음 → sfxOut으로 바꿈)
+  sfxOut(vol, pan, rev = 0.25, echo = 0.2) {
     const c = this.ctx, far = clamp(1 - vol, 0, 1);
     const g = c.createGain();
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900 + 17000 * Math.pow(1 - far, 2.2); lp.Q.value = 0.3;
@@ -175,7 +182,7 @@ export class Sound {
   explosion(vol = 1, pan = 0, size = 1) {
     if (vol < 0.03 || !this.ok('exp', 0.06 / size)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.3, 0.35);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.3, 0.35);
     if (this.smp?.explosion1) {
       const name = vol < 0.3 ? pick(['explosion_far', 'explosion3']) : pick(['explosion1', 'explosion2', 'explosion3']);
       this.play(name, o, t, { rate: clamp((0.82 + Math.random() * 0.3) / Math.sqrt(size), 0.6, 1.25), gain: 0.9 * vol * Math.min(1.4, 0.6 + size * 0.5) });
@@ -214,7 +221,7 @@ export class Sound {
   gunfire(vol = 1, pan = 0) {
     if (vol < 0.05 || !this.ok('gun', 0.22)) return;
     this.ensureBuffers();
-    const { g: o, t } = this.voice(vol, pan, 0.2, 0.45);
+    const { g: o, t } = this.sfxOut(vol, pan, 0.2, 0.45);
     if (this.smp?.rifle1) {
       if (Math.random() < 0.6) { // 기관총 연사
         const k = 6 + Math.floor(Math.random() * 10); let tt = t;
@@ -233,7 +240,7 @@ export class Sound {
   cannon(vol = 1, pan = 0) {
     if (vol < 0.05 || !this.ok('can', 0.12)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.3, 0.6);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.3, 0.6);
     if (this.smp?.cannon) {
       this.play('cannon', o, t, { rate: 0.85 + Math.random() * 0.25, gain: 0.95 * vol });
       const s = c.createOscillator(); s.frequency.setValueAtTime(80, t); s.frequency.exponentialRampToValueAtTime(30, t + 0.4);
@@ -249,7 +256,7 @@ export class Sound {
   jet(vol = 1, pan = 0) {
     if (vol < 0.05 || !this.ok('jet', 0.9)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.3, 0.2);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.3, 0.2);
     if (this.smp?.jet) { // 실제 제트기 녹음 + 도플러
       const s = this.play('jet', o, t, { offset: Math.random() * 7, dur: 4.5, gain: 1.1 * vol, fadeIn: 1.2, fadeOut: 1.8 });
       if (s) { s.playbackRate.setValueAtTime(1.12, t); s.playbackRate.linearRampToValueAtTime(0.88, t + 4.5); }
@@ -274,7 +281,7 @@ export class Sound {
   missile(vol = 1, pan = 0) {
     if (vol < 0.05 || !this.ok('mis', 0.35)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.35, 0.5);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.35, 0.5);
     // 점화 폭음
     const ig = this.buf('brown', t, 0.6); ig.connect(this.filt('lowpass', 900)).connect(this.gainEnv(t, 0.002, 1.1 * vol, 0.4)).connect(o);
     // 로켓 분사: 거친 굉음 + 지글거림
@@ -288,7 +295,7 @@ export class Sound {
   horn(vol = 1, pan = 0) {
     if (vol < 0.05 || !this.ok('horn', 2)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.5, 0.7);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.5, 0.7);
     if (this.smp?.horn) { this.play('horn', o, t, { gain: 0.8 * vol, dur: 5, fadeOut: 1.5 }); return; }
     const f = this.filt('lowpass', 900, 0.8); const formant = this.filt('peaking', 320, 2); formant.gain.value = 8;
     const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.25);
@@ -303,7 +310,7 @@ export class Sound {
   march(vol = 1, pan = 0) { // 전차 엔진 + 궤도 삐걱임 + 군화 발소리
     if (vol < 0.05 || !this.ok('march', 1)) return;
     this.ensureBuffers();
-    const c = this.ctx, { g: o, t } = this.voice(vol, pan, 0.15, 0.2);
+    const c = this.ctx, { g: o, t } = this.sfxOut(vol, pan, 0.15, 0.2);
     const eng = c.createOscillator(); eng.type = 'sawtooth'; eng.frequency.setValueAtTime(34, t); eng.frequency.linearRampToValueAtTime(46, t + 0.8);
     const am = c.createGain(); am.gain.value = 0.6; const lfo = c.createOscillator(); lfo.frequency.value = 11; const lg = c.createGain(); lg.gain.value = 0.35; lfo.connect(lg).connect(am.gain);
     eng.connect(this.filt('lowpass', 260)).connect(am).connect(this.gainEnv(t, 0.3, 0.6 * vol, 2)).connect(o);
@@ -517,8 +524,8 @@ export class Sound {
     if (!b) {
       V[id] = 1;
       fetch(`voice/${id}.m4a`).then((r) => { if (!r.ok) throw 0; return r.arrayBuffer(); })
-        .then((a) => new Promise((ok, no) => this.ctx.decodeAudioData(a, ok, no)))
-        .then((buf) => { V[id] = buf; go(buf); }).catch(() => { delete V[id]; });
+        .then((a) => new Promise((ok, no) => { this.ctx.decodeAudioData(a, ok, no)?.catch?.(() => {}); })) // 돌려주는 약속도 받아 둠(안 받으면 깨진 파일에서 «처리 안 된 예외»가 콘솔에 남음)
+        .then((buf) => { V[id] = buf; go(buf); }).catch(() => { delete V[id]; this.talk(who); }); // 못 받았으면 삑삑 소리로 대신
     }
     return true;
   }

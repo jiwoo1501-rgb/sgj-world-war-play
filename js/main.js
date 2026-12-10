@@ -5,7 +5,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Game, UNITS } from './game.js';
 import { WorldMap, LAND_H } from './map.js';
-import { makeUnit, makeFlag, flagTime, setNationInfo, prewarm, makeInstanced } from './models.js';
+import { makeUnit, makeFlag, flagTime, setNationInfo, prewarm, makeInstanced, trimUnitCache } from './models.js';
 import { FX, setParticleBudget } from './fx.js';
 import { makeArrow, computeFront, FrontLine } from './warfx.js';
 import { WarMap, precomputeBorders } from './warmap.js';
@@ -28,8 +28,8 @@ const U = 0.2; // 유닛 크기 배율(지도 단위) — 도시 모형보다 �
 // 8회차: 지도 데이터를 «나머지(JSON)» + «경계 좌표(이진)» 두 파일로 나눠 동시에 받음(1.26MB → 0.73MB, 손실 없음, tools/pack_world2.py)
 // 경계 좌표 = 100배 정수의 차이값을 지그재그 가변 길이 정수로 이어 붙인 것 → 원래 좌표로 되돌림
 const [world, ringBuf] = await Promise.all([
-  fetch('data/world.m.json?v=20261210g').then((r) => r.json()),
-  fetch('data/world.rings.bin?v=20261210g').then((r) => { if (!r.ok) throw new Error('rings ' + r.status); return r.arrayBuffer(); }),
+  fetch('data/world.m.json?v=20261210h').then((r) => r.json()),
+  fetch('data/world.rings.bin?v=20261210h').then((r) => { if (!r.ok) throw new Error('rings ' + r.status); return r.arrayBuffer(); }),
 ]);
 {
   const B = new Uint8Array(ringBuf); let o = 0;
@@ -180,7 +180,16 @@ const citySize = (t) => THREE.MathUtils.clamp(Math.sqrt(world.countries[t.countr
 
 // ---------- 저장 · 설정 ----------
 const SAVE_KEY = 'sgj-save-v2', SET_KEY = 'sgj-settings-v2'; // v2: 폰 기본 품질을 '낮음'으로 바꾸면서 이전 저장값 무시
-const readSave = () => { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && s.owners?.length === world.provinces.length ? s : null; } catch { return null; } }; // 지도 데이터가 바뀐 옛 저장은 무시
+// 안정성 회차(12-10): 깨진 저장본은 «저장 없음»으로 취급. 전엔 지방 수만 봐서, opts가 없는 저장본 하나로 첫 화면조차 안 떴고(showMenu 예외) 나라·전쟁 목록이 빠진 저장본은 «이어하기»가 멈췄음
+const NATION_IDS = new Set(world.countries.filter((c) => !c.sov).map((c) => c.a2));
+function validSave(s) {
+  if (!s || typeof s !== 'object' || !Array.isArray(s.owners) || s.owners.length !== world.provinces.length) return false; // 지도 데이터가 바뀐 옛 저장은 무시
+  if (!s.opts || typeof s.opts !== 'object' || !NATION_IDS.has(s.opts.player)) return false;
+  if (!s.nations || typeof s.nations !== 'object' || !s.nations[s.opts.player]) return false;
+  if (!Number.isFinite(s.day) || !Number.isFinite(s.t) || s.day < 0) return false;
+  return s.owners.every((o) => NATION_IDS.has(o));
+}
+const readSave = () => { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return validSave(s) ? s : null; } catch { return null; } };
 function saveGame() {
   if (!game || game.over) return false;
   try { meta?.touchRun(); } catch {} // 전적 한 줄(진행 중)도 함께 남김
@@ -191,6 +200,9 @@ let settings = { quality: IS_MOBILE ? 'low' : 'mid', ui: 1 };
 try { settings = { ...settings, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch {}
 function applySettings(ns) {
   settings = { ...settings, ...ns };
+  // 안정성 회차(12-10): 저장된 값이 깨졌으면 기본값으로 (글자 크기 -3·1000 같은 값이면 화면이 뒤집히거나 넘쳐 아무것도 못 누름)
+  if (!['low', 'mid', 'high'].includes(settings.quality)) settings.quality = IS_MOBILE ? 'low' : 'mid';
+  settings.ui = Math.min(1.5, Math.max(0.85, +settings.ui || 1));
   try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch {}
   const q = settings.quality;
   const dpr = devicePixelRatio || 1;
@@ -719,7 +731,7 @@ addEventListener('keydown', (e) => {
 
 // ---------- 루프 ----------
 const clock = new THREE.Clock();
-let uiT = 0, labT = 0, musT = 0, labFrame = 0, shadowTick = 0, rzN = 0;
+let uiT = 0, labT = 0, musT = 0, labFrame = 0, shadowTick = 0, rzN = 0, trimT = 10;
 const lastCamM = new THREE.Matrix4();
 // 느린 기기 보호: 5초 평균이 25fps 아래면 그래픽 품질을 한 단계 낮춤 (한 번만)
 let perfAcc = 0, perfN = 0, perfDone = false;
@@ -777,6 +789,7 @@ function frame(forceDt) {
     minimap?.update(dt, controls.target, camD, camera.aspect);
     uiT -= dt; if (uiT <= 0) { uiT = 0.25; ui.refresh(); campaign?.update(); meta?.update(); goals?.update(); advisor?.update(); }
     labT -= dt; if (labT <= 0) { labT = 0.3; updateLabels(camD); }
+    trimT -= dt; if (trimT <= 0) { trimT = 10; trimUnitCache(scene); } // 안 쓰는 유닛 모델 정리(10초에 한 번, 120개를 넘을 때만 장면을 훑음)
   }
   if (game) { musT -= dt; if (musT <= 0) { musT = 0.5; updateMusic(); } }
   let saved = null;

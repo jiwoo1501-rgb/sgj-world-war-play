@@ -15,9 +15,9 @@
 <meta name="apple-mobile-web-app-title" content="세계정복">
 <meta name="theme-color" content="#061019">
 <link rel="modulepreload" href="vendor/three.module.min.js"><!-- 8회차: 맨 앞으로(뒤에 두면 동시 연결 6개가 차서 같은 파일을 두 번 받는 일이 생김) -->
-<link rel="preload" href="data/world.m.json?v=20261210g" as="fetch" crossorigin><link rel="preload" href="data/world.rings.bin?v=20261210g" as="fetch" crossorigin><!-- 7회차: 지도 데이터를 자바스크립트를 다 받기 전부터 함께 받기 · 8회차: 경계 좌표는 이진 파일로 따로(1.26MB → 0.73MB) -->
+<link rel="preload" href="data/world.m.json?v=20261210h" as="fetch" crossorigin><link rel="preload" href="data/world.rings.bin?v=20261210h" as="fetch" crossorigin><!-- 7회차: 지도 데이터를 자바스크립트를 다 받기 전부터 함께 받기 · 8회차: 경계 좌표는 이진 파일로 따로(1.26MB → 0.73MB) -->
 <link rel="preload" href="fonts/BlackHanSans-Regular-sub.woff2" as="font" type="font/woff2" crossorigin><!-- 7회차: 게임에 쓰는 글자+자주 쓰는 한글 2,350자만 남긴 글꼴(1MB → 167KB) -->
-<link rel="stylesheet" href="css/style.css?v=20261210g">
+<link rel="stylesheet" href="css/style.css?v=20261210h">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
 </script>
@@ -362,7 +362,7 @@
   })();
 </script>
 <script type="module">
-  import('./js/main.js?v=20261210g').then(() => document.getElementById('loading').remove())
+  import('./js/main.js?v=20261210h').then(() => document.getElementById('loading').remove())
     .catch((e) => {
       console.error(e);
       const ld = document.getElementById('loading');
