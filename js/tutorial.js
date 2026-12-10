@@ -1,12 +1,12 @@
 // 첫 게임 안내(튜토리얼): 화면 요소를 하나씩 비추며 설명. 건너뛰기 가능, 도움말에서 다시 보기
-const KEY = 'sgj-tutorial-v1';
+import { ADVISORS, advisorSvg } from './portraits.js';
+const KEY = 'sgj-tutorial-v2';
+// who: 그 단계를 설명하는 참모 (얼굴이 안내 상자 왼쪽에 나옴)
 const STEPS = [
-  { sel: '.conquest', title: '목표: 세계 장악 60%', text: '세계 경제(GDP)의 60%를 차지하면 승리합니다. 이 막대가 지금 우리 몫입니다. 처음 40일은 평화 기간이니 그동안 군대를 키우세요.' },
-  { sel: '#build', title: '군수 생산', text: '국고(💰)로 보병·전차·전투기·군함·미사일을 만듭니다. 영토가 늘면 수입과 병력 한도도 함께 늘어납니다.' },
-  { sel: null, title: '공격하기', text: '지도에서 다른 나라 땅을 누르면 정보 창이 열립니다. «작전 명령»에서 지상 진격·상륙 작전·공습·미사일 가운데 하나를 고르세요. 점령은 지상군만 할 수 있습니다.' },
-  { sel: '.speed', title: '시간 조절', text: '일시정지와 1×·2×·4× 속도를 고릅니다. 키보드: Space 일시정지, 1·2·3 속도.' },
-  { sel: '#log', title: '전황 보고', text: '세계 곳곳의 전투 소식이 올라옵니다. 소식을 누르면 그 장소로 이동합니다.' },
-  { sel: '.tools', title: '도구', text: '🤖 자동 운영 · 🎥 전투 관전 · 🔊 소리 · 🏠 우리 수도 · ⚖️ 밸런스 · ❔ 도움말 · ☰ 메뉴(저장·설정). 30초마다 자동 저장됩니다.' },
+  { who: 'gen', sel: '.conquest', title: '목표: 세계 장악 60%', text: '세계 경제(GDP)의 60%를 차지하면 승리입니다. 막대 옆 «세계 N위»가 우리 경제 순위입니다. 처음 40일은 평화 기간이니 그동안 군을 키우십시오.' },
+  { who: 'spy', sel: '#mission', title: '작전 목표와 국가 과업', text: '보고. 처음엔 이 카드만 따라가면 됩니다. «목표 보기»가 공격하기 좋은 곳을 비춥니다. 카드 아래 ★ 줄은 이 나라만의 과업 3개입니다. 달성하면 자금과 전공을 받습니다.' },
+  { who: 'fin', sel: '#build', title: '군수 생산 · 국가 강화', text: '국고(금화)로 병력을 만듭니다! 병력 한도가 차면 오른쪽 «동원령»(한도↑)과 «군사 연구»(공격·방어↑)에 투자하세요. 돈은 쌓아 두면 녹습니다.' },
+  { who: 'gen', sel: '.speed', title: '공격과 시간', text: '적 땅을 누르면 «작전 명령» 창이 열립니다. 점령은 지상군만 할 수 있습니다. 여기서 일시정지와 1×·2×·4× 속도를 고르고, ❔에서 조작법을 다시 볼 수 있습니다.' },
 ];
 
 export const tutorialDone = () => { try { return !!localStorage.getItem(KEY); } catch { return true; } };
@@ -18,14 +18,16 @@ export function runTutorial({ pause } = {}) {
   const el = document.createElement('div');
   el.id = 'tut';
   el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'tut-title');
-  el.innerHTML = `<div class="tut-hole"></div><div class="tut-box"><small class="tut-n"></small><h3 id="tut-title"></h3><p></p>
+  el.innerHTML = `<div class="tut-hole"></div><div class="tut-box"><span class="tut-face"></span><small class="tut-n"></small><h3 id="tut-title"></h3><p></p>
     <div class="tut-btns"><button class="ghost tut-skip">건너뛰기</button><button class="tut-prev ghost">이전</button><button class="primary tut-next">다음</button></div></div>`;
   document.body.appendChild(el);
   const hole = el.querySelector('.tut-hole'), box = el.querySelector('.tut-box');
   let i = 0;
   const show = () => {
     const s = STEPS[i];
-    el.querySelector('.tut-n').textContent = `안내 ${i + 1} / ${STEPS.length}`;
+    const A = ADVISORS[s.who] || ADVISORS.gen;
+    el.querySelector('.tut-n').textContent = `안내 ${i + 1} / ${STEPS.length} · ${A.role} ${A.name}`;
+    el.querySelector('.tut-face').innerHTML = advisorSvg(s.who || 'gen', 'n', 56); // 직접 만든 SVG
     el.querySelector('h3').textContent = s.title;
     el.querySelector('p').textContent = s.text;
     el.querySelector('.tut-prev').hidden = i === 0;

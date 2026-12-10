@@ -4,6 +4,9 @@ export class Minimap {
     this.cv = canvas; this.ctx = canvas.getContext('2d'); this.world = world; this.game = game;
     this.base = document.createElement('canvas'); this.base.width = canvas.width; this.base.height = canvas.height;
     this.dirty = true; this.t = 0;
+    // 보이는지 여부는 크기 변화 알림으로만 받음 (매 프레임 offsetParent를 읽으면 스타일·레이아웃 강제 계산이 생김 — 폰에서 초당 수십 ms)
+    this.vis = true;
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver((en) => { const r = en[en.length - 1].contentRect; this.vis = r.width > 0 && r.height > 0; }).observe(canvas);
     const W = canvas.width, H = canvas.height, x0 = -200, x1 = 200, z0 = world.yN, z1 = Math.min(world.yS, 60);
     this.sx = (x) => ((x - x0) / (x1 - x0)) * W;
     this.sz = (z) => ((z - z0) / (z1 - z0)) * H;
@@ -41,7 +44,7 @@ export class Minimap {
     }
   }
   update(dt, target, camD, aspect) {
-    if (!this.cv.offsetParent) return; // 폰처럼 미니맵이 숨겨진 화면에서는 그리지 않음
+    if (!this.vis) return; // 폰처럼 미니맵이 숨겨진 화면에서는 그리지 않음
     this.t -= dt;
     if (this.t > 0) return;
     this.t = 0.25;

@@ -116,7 +116,10 @@ class CSS2DRenderer {
 
 		function hideObject( object ) {
 
-			if ( object.isCSS2DObject ) object.element.style.display = 'none';
+			if ( object.userData.noCSS2D === true ) return;
+
+			// 세계정복 수정: 이미 숨긴 것은 다시 쓰지 않음 (스타일 재계산 줄이기)
+			if ( object.isCSS2DObject && object._sgjD !== 'none' ) { object._sgjD = 'none'; object.element.style.display = 'none'; }
 
 			for ( let i = 0, l = object.children.length; i < l; i ++ ) {
 
@@ -127,6 +130,8 @@ class CSS2DRenderer {
 		}
 
 		function renderObject( object, scene, camera ) {
+
+			if ( object.userData.noCSS2D === true ) return; // 세계정복 수정(6회차): HTML 라벨이 없는 묶음은 훑지 않음
 
 			if ( object.visible === false ) {
 
@@ -144,13 +149,16 @@ class CSS2DRenderer {
 				const visible = ( _vector.z >= - 1 && _vector.z <= 1 ) && ( object.layers.test( camera.layers ) === true );
 
 				const element = object.element;
-				element.style.display = visible === true ? '' : 'none';
+				const disp = visible === true ? '' : 'none';
+				if ( object._sgjD !== disp ) { object._sgjD = disp; element.style.display = disp; }
 
 				if ( visible === true ) {
 
 					object.onBeforeRender( _this, scene, camera );
 
-					element.style.transform = 'translate(' + ( - 100 * object.center.x ) + '%,' + ( - 100 * object.center.y ) + '%)' + 'translate(' + ( _vector.x * _widthHalf + _widthHalf ) + 'px,' + ( - _vector.y * _heightHalf + _heightHalf ) + 'px)';
+					// 세계정복 수정: 0.1px 단위로 반올림해 같으면 쓰지 않음
+					const tf = 'translate(' + ( - 100 * object.center.x ) + '%,' + ( - 100 * object.center.y ) + '%)' + 'translate(' + ( Math.round( ( _vector.x * _widthHalf + _widthHalf ) * 10 ) / 10 ) + 'px,' + ( Math.round( ( - _vector.y * _heightHalf + _heightHalf ) * 10 ) / 10 ) + 'px)';
+					if ( object._sgjT !== tf ) { object._sgjT = tf; element.style.transform = tf; }
 
 					if ( element.parentNode !== domElement ) {
 
@@ -222,7 +230,8 @@ class CSS2DRenderer {
 
 			for ( let i = 0, l = sorted.length; i < l; i ++ ) {
 
-				sorted[ i ].element.style.zIndex = zMax - i;
+				const z = zMax - i; // 세계정복 수정: 바뀔 때만 씀
+				if ( sorted[ i ]._sgjZ !== z ) { sorted[ i ]._sgjZ = z; sorted[ i ].element.style.zIndex = z; }
 
 			}
 

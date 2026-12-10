@@ -174,6 +174,7 @@ export class WarMap {
           c.obj.element.style.setProperty('--c', N.color); c.cf.textContent = N.flag;
         }
         c.obj.position.set(p.x + p.nx * side * 0.55, this.deps.tY(p.b.idx) + 0.3, p.z + p.nz * side * 0.55);
+        c.obj.updateMatrix(); c.obj.matrixAutoUpdate = false; // 위치는 다시 짤 때만 바뀜 → 매 프레임 행렬 계산 생략
         Object.assign(c, { n: N, p, side });
         this.cnt.set(N.id, (this.cnt.get(N.id) || 0) + 1);
         this.counters.push(c);
@@ -232,6 +233,7 @@ export class WarMap {
     mesh.position.set(cx, 0.22, cz);
     mesh.renderOrder = 3;
     mesh.userData.h = h;
+    mesh.updateMatrix(); mesh.matrixAutoUpdate = false; // 땅 위 이름은 다시 만들 때만 바뀜
     this.nameGroup.add(mesh); this.names.set(n.id, mesh);
   }
   provSamples(i) {
@@ -277,8 +279,9 @@ export class WarMap {
       if (p === undefined) { p = this.game.power(c.n.units, (u) => u.cls === 'ground') * c.n.tech; powOf.set(c.n.id, p); }
       const nc = this.cnt.get(c.n.id) || 1;
       const v = p / nc;
-      c.num.textContent = v >= 1000 ? (v / 1000).toFixed(1) + 'k' : Math.max(1, Math.round(v));
-      c.bar.style.width = Math.min(100, 20 + Math.log10(v + 1) * 30) + '%';
+      // 값이 바뀔 때만 DOM에 씀 (매 프레임 쓰면 스타일 재계산으로 폰에서 끊김)
+      const txt = v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(Math.max(1, Math.round(v)));
+      if (c._t !== txt) { c._t = txt; c.num.textContent = txt; c.bar.style.width = Math.min(100, 20 + Math.log10(v + 1) * 30).toFixed(0) + '%'; }
     }
     // 가까이 보면 전선 양쪽에 3D 병력 배치 + 전선 곳곳의 포격전
     this.garT -= dt;

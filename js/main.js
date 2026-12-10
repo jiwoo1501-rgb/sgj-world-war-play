@@ -11,18 +11,48 @@ import { makeArrow, computeFront, FrontLine } from './warfx.js';
 import { WarMap, precomputeBorders } from './warmap.js';
 import { Minimap } from './minimap.js';
 import { Garrisons } from './garrison.js';
-import { UI } from './ui.js';
+import { UI, svgIc } from './ui.js';
 import { Sound } from './audio.js';
 import { runTutorial, tutorialDone } from './tutorial.js';
 import { VERSION } from './config.js';
+import { Campaign, showBanner } from './campaign.js';
+import { josa } from './game.js';
+import { Meta, DIFFS, diffOfAggr } from './meta.js';
+import { Goals, goalTitle } from './goals.js';
+import { Advisor, say, sayLine, setAdvisorSound, advisorStats } from './advisor.js';
+import { leaderMedal } from './portraits.js';
+import { leaderTitle } from './personas.js';
+import { setCoinSound } from './campaign.js';
 
 const U = 0.2; // 유닛 크기 배율(지도 단위) — 도시 모형보다 작게
-const world = await fetch('data/world.json?v=20261209a').then((r) => r.json());
+// 8회차: 지도 데이터를 «나머지(JSON)» + «경계 좌표(이진)» 두 파일로 나눠 동시에 받음(1.26MB → 0.73MB, 손실 없음, tools/pack_world2.py)
+// 경계 좌표 = 100배 정수의 차이값을 지그재그 가변 길이 정수로 이어 붙인 것 → 원래 좌표로 되돌림
+const [world, ringBuf] = await Promise.all([
+  fetch('data/world.m.json?v=20261210g').then((r) => r.json()),
+  fetch('data/world.rings.bin?v=20261210g').then((r) => { if (!r.ok) throw new Error('rings ' + r.status); return r.arrayBuffer(); }),
+]);
+{
+  const B = new Uint8Array(ringBuf); let o = 0;
+  const uv = () => { let n = 0, sh = 0, b; do { b = B[o++]; n += (b & 0x7f) * 2 ** sh; sh += 7; } while (b & 0x80); return n; };
+  const sv = () => { const z = uv(); return z % 2 ? -(z + 1) / 2 : z / 2; };
+  for (const g of [world.provinces, world.countries]) for (const p of g) {
+    const rings = new Array(p.nr);
+    for (let i = 0; i < p.nr; i++) {
+      const n = uv(), r = new Array(n * 2); let x = 0, y = 0;
+      for (let k = 0; k < n * 2; k += 2) { x += sv(); y += sv(); r[k] = x / 100; r[k + 1] = y / 100; }
+      rings[i] = r;
+    }
+    p.rings = rings; delete p.nr;
+    p.coastal ??= false; p.sea ??= []; if (g === world.provinces) p.cap ??= 0; // 빠진 기본값 되돌림 (나라 목록엔 cap 필드가 원래 없음)
+  }
+  if (o !== B.length) throw new Error('rings size');
+}
 
 // ---------- 렌더러·장면 ----------
 // 폰·태블릿 판별: 화면을 손가락으로 조작하는 기기
 const IS_MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 window.__mobile = IS_MOBILE;
+if (IS_MOBILE) document.documentElement.classList.add('touch'); // 손가락 조작: 나라 이름표가 작은 지방을 가려 눌리지 않던 문제 → 이름표는 터치를 통과시킴
 setParticleBudget(IS_MOBILE ? 2200 : 6000);
 // 폰은 계단 현상 방지(안티에일리어싱) 대신 해상도로 보정 — 3배 밀도 화면에서 가장 큰 부담
 const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: 'high-performance' });
@@ -39,6 +69,7 @@ labels.domElement.className = 'labels';
 document.getElementById('view').appendChild(labels.domElement);
 
 const scene = new THREE.Scene();
+scene.matrixAutoUpdate = false; // 장면 뿌리는 움직이지 않음 → 매 프레임 모든 물체 행렬을 강제로 다시 곱하던 것 없앰
 scene.background = new THREE.Color(0x061019);
 scene.fog = new THREE.Fog(0x061019, 160, 460);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 1200);
@@ -63,6 +94,7 @@ const fx = new FX(scene);
 const ui = new UI(world);
 const sound = new Sound();
 ui.sound = sound;
+setAdvisorSound(sound); setCoinSound(() => sound.buy());
 // 브라우저 정책상 첫 터치/클릭 때 소리를 켠다
 // iOS는 touchend/click에서만 소리를 켤 수 있어 여러 이벤트에 걸어 둠
 for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, () => sound.unlock(), true);
@@ -87,7 +119,8 @@ function shakeAt(x, z, amt) { if (settings.calm) return; const [v] = sfxAt(x, z)
 setNationInfo(new Map(world.countries.map((c) => [c.a2, { lon: c.lon, lat: c.lat }])));
 const KR = world.countries.find((c) => c.a2 === 'KR');
 // 시작 화면 배경: 나라 색으로 미리 칠해 둠
-{ const pv = new Game(world, { player: 'KR', aggr: 1, balance: {} }); for (const t of pv.territories) map.setColor(t.idx, new THREE.Color(pv.nations.get(t.owner).color).lerp(new THREE.Color(0x8c8a70), 0.22)); }
+{ const pv = new Game(world, { player: 'KR', aggr: 1, balance: {} }); for (const t of pv.territories) map.setColor(t.idx, new THREE.Color(pv.nations.get(t.owner).color).lerp(new THREE.Color(0x8c8a70), 0.22));
+  const colors = new Map([...pv.nations.values()].map((n) => [n.id, n.color])); ui.colorOf = (id) => colors.get(id); } // 나라 색은 나라 고르기 브리핑 초상에도 씀
 setView(KR.cx, KR.cy, 150, false);
 
 // 화면 크기 변경·폰 회전 대응 (iOS는 회전 직후 크기가 늦게 바뀌어 여러 번 다시 잰다)
@@ -111,6 +144,10 @@ function resize() {
 }
 resize();
 addEventListener('resize', resize);
+// 상단 바가 두 줄로 접히면(큰 글자) 작전 카드가 도구 버튼을 덮었음 → 상단 바의 실제 높이를 알려 작전 카드를 그 아래로 내림
+{ const topEl = document.getElementById('top'), root = document.documentElement;
+  const syncTop = () => { const b = topEl.getBoundingClientRect().bottom; if (b > 0) root.style.setProperty('--top-h', (b / (parseFloat(root.style.getPropertyValue('--ui')) || 1)).toFixed(1) + 'px'); };
+  if (window.ResizeObserver) new ResizeObserver(syncTop).observe(topEl); addEventListener('resize', syncTop); }
 visualViewport?.addEventListener('resize', resize);
 addEventListener('orientationchange', () => { for (const t of [50, 200, 500, 1000]) setTimeout(resize, t); });
 // iOS 사파리의 페이지 확대(핀치·더블탭) 막기 — 지도 확대와 충돌
@@ -132,6 +169,10 @@ const strikes = []; // 전투기 폭격 연출
 const nationVis = new Map();   // 나라별 수도 도시·국기·주둔군·라벨
 const expVis = new Map();      // 원정군 3D 그룹
 const occFlags = new Map();    // 점령지에 꽂힌 국기
+// 6회차: 점령지 국기는 한 묶음에 담음. 멀리 볼 땐 묶음째 숨겨 매 프레임 수천 개를 훑던 일을 없앰 (후반 느려짐 원인)
+const occRoot = new THREE.Group(); occRoot.matrixAutoUpdate = false; occRoot.matrixWorldAutoUpdate = false; occRoot.userData.noCSS2D = true; occRoot.visible = false;
+occRoot.updateMatrixWorld = () => {}; // 안의 국기는 꽂을 때 한 번만 행렬 계산 (three r169는 자식을 항상 훑으므로 직접 막음)
+scene.add(occRoot);
 
 const landColor = (n) => new THREE.Color(n.color).lerp(new THREE.Color(0x8c8a70), 0.22);
 const tY = (idx) => map.heightOf(idx);
@@ -142,6 +183,7 @@ const SAVE_KEY = 'sgj-save-v2', SET_KEY = 'sgj-settings-v2'; // v2: 폰 기본 �
 const readSave = () => { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && s.owners?.length === world.provinces.length ? s : null; } catch { return null; } }; // 지도 데이터가 바뀐 옛 저장은 무시
 function saveGame() {
   if (!game || game.over) return false;
+  try { meta?.touchRun(); } catch {} // 전적 한 줄(진행 중)도 함께 남김
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(game.serialize())); return true; } catch { return false; }
 }
 setInterval(() => { if (game && !game.over && speed > 0) saveGame(); }, 30000); // 자동 저장
@@ -172,6 +214,8 @@ ui.showMenu({
   onContinue: () => { const s = readSave(); if (s) startGame(s.opts, s); },
   getSettings: () => settings,
   applySettings,
+  // 나라 고르기에서 나라를 고르면 배경 지도가 그 나라로 (넓은 화면은 카드가 왼쪽을 가리므로 나라가 오른쪽에 오게)
+  onPick: (id) => { const c = world.countries.find((x) => x.a2 === id && !x.sov); if (!c) return; controls.autoRotate = false; const wide = innerWidth > 1100, d = THREE.MathUtils.clamp(Math.sqrt(c.area) / 28 + 34, 40, 120); setView(c.cx - (wide ? d * 0.42 : 0), c.cy + (wide ? 0 : -d * 0.12), d); },
 });
 // (모듈 뒤쪽 선언들이 준비된 다음에 실행되도록 한 박자 늦춤)
 setTimeout(() => { try { if (sessionStorage.getItem('sgj-resume')) { sessionStorage.removeItem('sgj-resume'); const s = readSave(); if (s) { document.getElementById('menu').hidden = true; startGame(s.opts, s); } } } catch (e) { console.error(e); } }, 0);
@@ -179,8 +223,19 @@ if (location.hash === '#new') { history.replaceState(null, '', location.pathname
 
 function startGame(opts, saved) {
   controls.autoRotate = false;
+  if (!DIFFS[opts.diff]) opts.diff = diffOfAggr(opts.aggr); // 옛 저장(1.2.x)은 호전성 값에서 가장 가까운 난이도로
   game = new Game(world, opts);
   if (saved) game.restore(saved);
+  else {
+    // 새 판: 난이도·시나리오 시작 자금, 개전 특전, 연습 판 여부
+    const me0 = game.nations.get(opts.player);
+    me0.gold += (opts.startGold || 0) + (opts.perk === 'gold' ? 300 : 0);
+    if (opts.perk === 'reserve') me0.capBonus += 0.08;
+    if (opts.perk === 'elite') me0.tech += 0.03;
+    if (opts.perk === 'envoy') opts.dipMult = 0.85;
+    if (opts.diff === 'war') for (const n of game.nations.values()) if (!n.isPlayer) for (const k in n.units) n.units[k] = Math.round(n.units[k] * 1.15); // 세계대전: AI 시작 병력 +15% (추정값)
+    game.practice = !!opts.autoPlayer || (!opts.scen && Object.keys(opts.balance || {}).length > 0); // 밸런스를 고쳤거나 자동 운영이면 연습 판
+  }
   for (const t of game.territories) map.setColor(t.idx, landColor(game.nations.get(t.owner)));
   for (const n of game.nations.values()) if (n.alive) buildNationVis(n);
   for (const t of game.territories) if (t.owner !== t.home) placeOccFlag(t, game.nations.get(t.owner));
@@ -214,6 +269,7 @@ function startGame(opts, saved) {
   });
   game.on('over', (o) => {
     speed = 0; try { localStorage.removeItem(SAVE_KEY); } catch {}
+    try { meta?.endRun({ win: !!o.win }); } catch (err) { console.error(err); }
     const show = () => ui.over({ ...o, stats: game.stats, day: game.day });
     if (!o.win) { sound.gameOver(false); show(); return; }
     // 승리: 수도를 비추고 대관식·복종 의식 피날레 후 결과 화면
@@ -223,6 +279,21 @@ function startGame(opts, saved) {
   });
   minimap = new Minimap(document.getElementById('minimap'), world, game, (x, z) => setView(x, z, 30));
   game.on('capture', () => { minimap.dirty = true; });
+  // 8회차 외교: 평화 편입은 지방 여럿을 한꺼번에 우리 색으로 (폭발 없이 물결처럼 차례로 칠함)
+  game.on('annex', ({ list, from, to }) => {
+    warMap.dirty = true; garrisons.dirty = true; minimap.dirty = true; warMap.markNames(from.id, to.id);
+    list.forEach((t, i) => setTimeout(() => { map.setColor(t.idx, landColor(to), true); map.clearOcc(t.idx); placeOccFlag(t, to); if (ui.sel === t.idx) ui.renderInfo(true); }, Math.min(i * 60, 1200)));
+    if (to.id === ui.me.id) {
+      const c = game.territories[from.capital]; fx.burn?.(c.cx, tY(c.idx), c.cy, 6, 0.6);
+      sound.conquest(2);
+      showBanner({ kind: 'big', kicker: '평화 편입', title: `${from.flag} ${josa(from.name, '이가')} 항복했습니다`, sub: `지방 ${list.length}곳 편입 · 장악률 ${(game.gdpShare(ui.me.id) * 100).toFixed(1)}%`, dur: 3400 });
+    }
+  });
+  game.on('truce', ({ me, D }) => {
+    if (me.id !== ui.me.id) return;
+    sound.victory?.();
+    showBanner({ kind: 'mine', kicker: '외교 · 휴전', title: `${D.flag} ${josa(D.name, '과와')} 120일 휴전`, sub: '그동안 서로 공격하지 않습니다 · 다른 전선에 집중하세요', dur: 3000 });
+  });
   ui.bind(game, {
     setSpeed: (s) => { speed = s; ui.setSpeed(s); },
     flyHome: () => { const c = game.territories[ui.me.capital]; setView(c.cx, c.cy, 30); },
@@ -237,7 +308,41 @@ function startGame(opts, saved) {
     quit: () => { saveGame(); location.reload(); },
     newGame: () => { location.hash = 'new'; location.reload(); },
   });
+  // 10회차: 메타 진행(전공·계급·업적) → 국가 과업 → 작전 목표 → 참모 순으로 연결
+  meta = new Meta({ game, me: ui.me, hooks: {
+    onAch: (a) => { showBanner({ kind: 'mission', kicker: '업적 달성', title: a.t, sub: `${a.d} · 전공 +${a.xp}`, dur: 3000 }); sound.medal(); ui.log({ msg: `🎖️ 업적 달성: ${a.t} (전공 +${a.xp})`, kind: 'good', day: game.day }); },
+    onXp: () => ui.setRank(),
+    onRank: (after, before) => { setTimeout(() => { ui.showRankUp(after, before); sound.medal(); setTimeout(() => sound.victory(), 350); sayLine('rankup', { x: after.name }, { cool: 5 }); }, 900); ui.log({ msg: `🎖️ ${after.name} 진급`, kind: 'good', day: game.day }); },
+  } });
+  goals = new Goals({ game, me: ui.me, meta, world, nationList: ui.nationList, hooks: {
+    onStar: (nth, p, gold) => {
+      const xp = game.practice ? 0 : Math.round(60 * meta.mult);
+      showBanner({ kind: 'mission', kicker: `국가 과업 ★ ${nth + 1} / 3`, title: goalTitle(p), sub: `보상 · 자금 +${gold.toLocaleString()}${xp ? ` · 전공 +${xp}` : ''}`, dur: 3400, coins: 8 });
+      sound.victory(); sayLine('star', { x: goalTitle(p) }, { cool: 5 });
+      ui.log({ msg: `🎖️ 국가 과업 ★ 달성: ${goalTitle(p)} (자금 +${gold})`, kind: 'good', day: game.day });
+    },
+    onAll: () => setTimeout(() => {
+      showBanner({ kind: 'big', kicker: '국가 과업 완수', title: `${ui.me.flag} ${ui.me.name} ★★★`, sub: '과업 3개를 모두 이뤘습니다 · 세계 정복까지 계속할 수 있습니다', dur: 4200 });
+      sound.conquest(2);
+      say('gen', '국가 과업을 모두 완수했습니다. 계속 정복하시겠습니까, 성적부터 보시겠습니까?', { mood: 'h', force: true, dur: 14000, act: { label: '지금 성적 보기', fn: () => ui.over({ win: null, interim: true, stats: game.stats, day: game.day }) } });
+    }, 3800),
+  } });
+  campaign = new Campaign({ game, me: ui.me, ui, sound, meta, api: { flyTo: (at) => setView(at.x, at.z + (innerHeight > innerWidth ? 10 : 0), 18), select: (i) => select(i) } }); // 세로 화면은 아래쪽 정보 창에 가리지 않게 대상을 위로
+  // 우리와 관련된 큰 사건은 화면 위쪽 배너로 (나머지는 전황 보고에만)
+  game.on('war', (w) => {
+    const me = ui.me.id; if (w.b !== me) return;
+    const A = game.nations.get(w.a);
+    showBanner({ kind: 'danger', kicker: '경보 · 선전포고', title: `${A.flag} ${josa(A.name, '이가')} 우리를 공격합니다`, sub: `${leaderTitle(A)} · 국경 지방의 병력을 확인하세요`, face: leaderMedal(A, 44), dur: 3200 });
+    ui.hit();
+  });
+  game.on('launch', (e) => { if (e.defender === ui.me.id && e.owner !== ui.me.id) ui.hit(); }); // 우리 땅으로 원정 출발 → 붉은 비네트
+  advisor = new Advisor({ game, me: ui.me, ui, resumed: !!saved, api: { flyTo: (at) => setView(at.x, at.z + (innerHeight > innerWidth ? 10 : 0), 18), select: (i) => select(i), showTarget: () => campaign.showTarget() } });
+  if (game.practice) ui.markPractice(true);
   ui.setSpeed(1);
+  // 새로 생긴 재질(셰이더)을 백그라운드에서 미리 컴파일 — 첫 프레임에 한꺼번에 컴파일하느라 폰에서 0.3초 멈추던 문제
+  holdRender = true; const release = () => { holdRender = false; };
+  try { renderer.compileAsync(scene, camera).then(release, release); } catch { release(); }
+  setTimeout(release, 1500);
   if (!saved && !tutorialDone()) setTimeout(() => runTutorial({ pause: (on) => { if (on) { speedBeforePause = speed || speedBeforePause; speed = 0; } else speed = speedBeforePause || 1; ui.setSpeed(speed); } }), 1600);
   ui.setThumbs(renderThumbs(game.nations.get(opts.player)));
   const me = game.nations.get(opts.player);
@@ -246,7 +351,8 @@ function startGame(opts, saved) {
   ui.log(saved ? { msg: `💾 저장된 게임을 불러왔습니다 (${me.flag} ${me.name})`, kind: 'mine', day: game.day }
     : { msg: `${me.flag} ${me.name} 지도자님, 세계 GDP 60%를 장악하면 승리합니다. 40일간 평화가 유지됩니다.`, kind: 'mine', day: 0 });
 }
-let speedBeforePause = 1;
+let speedBeforePause = 1, campaign = null, holdRender = false, meta = null, goals = null, advisor = null;
+let slowT = 0; // 큰 순간(우리가 수도 함락·나라 멸망) 느린 화면 + 카메라 밀기: 남은 시간(초)
 
 function buildNationVis(n) {
   const t = game.territories[n.capital];
@@ -263,12 +369,32 @@ function buildNationVis(n) {
   div.onclick = () => select(n.capital);
   const lab = new CSS2DObject(div); lab.position.set(0, 1.5 * s + 0.3, 0); g.add(lab);
   g.position.set(t.cx, tY(t.idx), t.cy);
+  freezeStatic(g);
   scene.add(g);
   nationVis.set(n.id, { g, gar, lab, div, pw: div.querySelector('.pw'), s });
 }
-function moveNationVis(n) { const v = nationVis.get(n.id); const t = game.territories[n.capital]; if (v) v.g.position.set(t.cx, tY(t.idx), t.cy); }
+// 움직이지 않는 모형은 행렬을 한 번만 계산 (1,300개 넘는 물체를 매 프레임 다시 계산하던 것 → 폰에서 프레임당 시간 절약)
+// 위치를 옮길 땐 updateMatrix()를 직접 부름 (moveNationVis). keepRoot: 뿌리는 자동 갱신을 남김
+function freezeStatic(root, keepRoot) {
+  root.traverse((o) => { if (keepRoot && o === root) return; o.updateMatrix(); o.matrixAutoUpdate = false; });
+}
+function moveNationVis(n) { const v = nationVis.get(n.id); const t = game.territories[n.capital]; if (v) { v.g.position.set(t.cx, tY(t.idx), t.cy); v.g.updateMatrix(); } }
 function removeNationVis(n) { const v = nationVis.get(n.id); if (!v) return; v.lab.element.remove(); scene.remove(v.g); nationVis.delete(n.id); }
 
+// 점령 지점 위로 떠오르는 글자
+const floats = [];
+function floatText(t, text, cls) {
+  const d = document.createElement('div'); d.className = 'float-txt ' + cls; d.textContent = text;
+  const o = new CSS2DObject(d); o.position.set(t.cx, tY(t.idx) + 0.6, t.cy); scene.add(o);
+  floats.push({ o, d, life: 0 });
+}
+function updateFloats(dt) {
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i]; f.life += dt; f.o.position.y += dt * 0.8;
+    if (f.life > 0.9) f.d.style.opacity = (1 - (f.life - 0.9) / 0.7).toFixed(2); // 사라지기 시작할 때부터만 씀
+    if (f.life > 1.6) { scene.remove(f.o); f.d.remove(); floats.splice(i, 1); }
+  }
+}
 function onCapture({ t, from, to }) {
   // 점령 진행 중이던 땅은 이미 공격국 색이므로 바로 확정, 아니면 깜빡이며 전환
   map.setColor(t.idx, landColor(to), !map.hasOcc(t.idx));
@@ -282,6 +408,18 @@ function onCapture({ t, from, to }) {
   // 우리가 점령하면 웅장한 팡파르 (수도 함락·멸망시키면 더 크게)
   if (to.id === ui.me.id) sound.conquest(t.cap || game.owned(from.id).length === 0 ? 2 : 1);
   else if (from.id === ui.me.id) sound.defeat();
+  const rank = () => { const g = game.own(ui.me.id).gdp; let r = 1; for (const n of game.nations.values()) if (n.alive && n.id !== ui.me.id && game.own(n.id).gdp > g) r++; return r; };
+  if (to.id === ui.me.id) {
+    floatText(t, '+1 지방', 'gain');
+    const sub = `장악률 ${(game.gdpShare(ui.me.id) * 100).toFixed(1)}% · 세계 ${rank()}위`;
+    if ((game.owned(from.id).length === 0 || t.idx === from.capital) && !settings.calm) slowT = 0.6;
+    if (game.owned(from.id).length === 0) showBanner({ kind: 'big', kicker: '나라 멸망', title: `${from.flag} ${from.name} 멸망`, sub: '남은 자금을 모두 거두었습니다 · ' + sub, dur: 3400 });
+    else if (t.idx === from.capital) { showBanner({ kind: 'big', kicker: '수도 함락', title: `${from.flag} ${from.name} 수도 ${t.name} 함락`, sub: '자금의 절반을 빼앗았습니다 · ' + sub, dur: 3400 }); }
+    else showBanner({ kind: 'mine', kicker: '점령', title: `${t.name} 점령`, sub: `${from.flag} ${from.name}에게서 · ` + sub, merge: 'cap' });
+  } else if (from.id === ui.me.id) {
+    floatText(t, '-1 지방', 'loss'); ui.hit();
+    showBanner({ kind: 'danger', kicker: '영토 상실', title: `${t.name} 상실`, sub: `${to.flag} ${josa(to.name, '이가')} 점령했습니다`, merge: 'lost' });
+  }
   placeOccFlag(t, to);
   if (ui.sel === t.idx) ui.renderInfo(true);
 }
@@ -289,7 +427,7 @@ function onCapture({ t, from, to }) {
 const POLE_GEO = new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6), POLE_MAT = new THREE.MeshStandardMaterial({ color: 0xdddddd });
 function placeOccFlag(t, to) {
   const old = occFlags.get(t.idx);
-  if (old) { scene.remove(old); occFlags.delete(t.idx); }
+  if (old) { occRoot.remove(old); occFlags.delete(t.idx); }
   if (to.id !== t.home) {
     const g = new THREE.Group();
     const pole = new THREE.Mesh(POLE_GEO, POLE_MAT); // 깃대 모델·재질은 모든 점령지가 공유
@@ -298,7 +436,7 @@ function placeOccFlag(t, to) {
     const nv = nationVis.get(t.home);
     g.position.set(t.cx + (nv ? -0.35 : 0), tY(t.idx), t.cy);
     g.visible = false; // 가까이 볼 때만 updateLabels에서 켬
-    scene.add(g); occFlags.set(t.idx, g);
+    freezeStatic(g); occRoot.add(g); g.updateMatrixWorld(true); occFlags.set(t.idx, g);
   }
   if (ui.sel === t.idx) ui.renderInfo(true);
 }
@@ -323,6 +461,9 @@ function buildExp(e) {
   if (e.kind === 'missile') add('missile', Math.min(4, Math.max(1, Math.round(u.missile))), 0.5);
   const div = document.createElement('div'); div.className = 'elabel' + (n.isPlayer ? ' me' : '');
   div.style.setProperty('--c', n.color);
+  // 진군 표식: 운영체제 이모지 대신 직접 그린 아이콘 + 숫자 (숫자만 바뀔 때 씀)
+  div.append(svgIc(UNITS[{ land: 'tank', sea: 'ship', air: 'jet', missile: 'missile' }[e.kind]].ic, 'ic in-ic'));
+  const divNum = document.createElement('span'); div.append(divNum);
   const lab = new CSS2DObject(div); lab.position.set(0, 1.2, 0); g.add(lab);
   scene.add(g);
   const dx = e.to.x - e.from.x, dz = e.to.y - e.from.y, L = Math.hypot(dx, dz) || 1;
@@ -331,7 +472,7 @@ function buildExp(e) {
   const width = e.kind === 'missile' ? 0.14 : e.kind === 'air' ? 0.25 : 0.3 + Math.log10(pw + 1) * 0.22;
   const arrow = makeArrow({ x: e.from.x, z: e.from.y }, { x: e.to.x, z: e.to.y }, n.color, width, LAND_H + 0.09, e.defender === ui.me.id);
   scene.add(arrow);
-  expVis.set(e.id, { g, members, e, div, lab, dir: [dx / L, dz / L], fire: 0, arrow, spread: e.kind === 'land' ? 1.2 + Math.min(2.2, members.length * 0.18) : 1.4 });
+  expVis.set(e.id, { g, members, e, div, divNum, lab, dir: [dx / L, dz / L], fire: 0, arrow, spread: e.kind === 'land' ? 1.2 + Math.min(2.2, members.length * 0.18) : 1.4 });
   if (e.kind === 'missile') members.forEach((m, i) => { m.userData.delay = i * 0.12; });
 }
 function clearFront(v) {
@@ -406,7 +547,7 @@ function updateExp(v, dt, time) {
   const heading = Math.atan2(-(back ? -dz : dz), back ? -dx : dx);
   const perp = [-dz, dx];
   const pw = game.power(e.units);
-  v.div.textContent = `${UNITS[{ land: 'tank', sea: 'ship', air: 'jet', missile: 'missile' }[e.kind]].icon} ${Math.round(pw)}`;
+  { const t = String(Math.round(pw)); if (v.divT !== t) { v.divT = t; v.divNum.textContent = t; } } // 바뀔 때만 DOM에 씀
   v.lab.visible = e.kind !== 'missile';
   v.g.visible = near || e.kind === 'missile';
   const alive = Math.max(1, Math.ceil(v.members.length * Math.min(1, pw / (v.pw0 ||= pw || 1)) + 0.001));
@@ -578,7 +719,7 @@ addEventListener('keydown', (e) => {
 
 // ---------- 루프 ----------
 const clock = new THREE.Clock();
-let uiT = 0, labT = 0, musT = 0, labFrame = 0, shadowTick = 0;
+let uiT = 0, labT = 0, musT = 0, labFrame = 0, shadowTick = 0, rzN = 0;
 const lastCamM = new THREE.Matrix4();
 // 느린 기기 보호: 5초 평균이 25fps 아래면 그래픽 품질을 한 단계 낮춤 (한 번만)
 let perfAcc = 0, perfN = 0, perfDone = false;
@@ -598,10 +739,13 @@ function frame(forceDt) {
   const rawDt = clock.getDelta();
   const dt = forceDt ?? Math.min(0.05, rawDt);
   if (!forceDt) watchPerf(rawDt);
-  resize();
+  // 화면 크기 확인은 16프레임에 한 번 (매 프레임 clientWidth를 읽으면 강제 레이아웃이 생김 — 크기 변경은 resize 이벤트가 따로 처리)
+  if ((rzN = (rzN + 1) & 15) === 0) resize();
   const time = clock.elapsedTime;
   if (game && speed > 0 && !game.over) {
-    acc += dt * speed;
+    // 느린 화면: 0.25배에서 0.6초에 걸쳐 원래 속도로 (실제 시간 기준이라 4배속에서도 길이가 같음)
+    const slow = slowT > 0 ? 0.25 + 0.75 * (1 - slowT / 0.6) : 1;
+    acc += dt * speed * slow;
     while (acc >= 0.1) { game.step(0.1); acc -= 0.1; }
   }
   if (fly) {
@@ -615,8 +759,9 @@ function frame(forceDt) {
   const camD = camera.position.distanceTo(controls.target);
   // 멀리서 볼 땐 그림자가 거의 안 보이므로 20프레임에 한 번만 갱신
   const slowShadow = camD > 45 || settings.quality === 'low';
-  renderer.shadowMap.autoUpdate = !slowShadow;
-  if (slowShadow && (shadowTick = (shadowTick + 1) % (settings.quality === 'low' ? 45 : 20)) === 0) renderer.shadowMap.needsUpdate = true;
+  // 7회차: 가까이 볼 때도 그림자는 2프레임에 한 번(이 맥 GPU 시간의 약 45%가 그림자) — 60fps에서 1프레임 늦는 정도라 눈으로 구별 안 됨
+  renderer.shadowMap.autoUpdate = false;
+  if ((shadowTick = (shadowTick + 1) % (slowShadow ? (settings.quality === 'low' ? 45 : 20) : (settings.quality === 'high' ? 1 : 2))) === 0) renderer.shadowMap.needsUpdate = true;
   // 그림자 영역을 화면 중심에 맞춤
   const sh = THREE.MathUtils.clamp(camD * 0.55, 8, 60);
   Object.assign(sun.shadow.camera, { left: -sh, right: sh, top: sh, bottom: -sh }); sun.shadow.camera.updateProjectionMatrix();
@@ -628,8 +773,9 @@ function frame(forceDt) {
     warMap?.update(dt, camD, controls.target);
     garrisons?.update(dt, camD, controls.target);
     updateStrikes(dt);
+    updateFloats(dt);
     minimap?.update(dt, controls.target, camD, camera.aspect);
-    uiT -= dt; if (uiT <= 0) { uiT = 0.25; ui.refresh(); }
+    uiT -= dt; if (uiT <= 0) { uiT = 0.25; ui.refresh(); campaign?.update(); meta?.update(); goals?.update(); advisor?.update(); }
     labT -= dt; if (labT <= 0) { labT = 0.3; updateLabels(camD); }
   }
   if (game) { musT -= dt; if (musT <= 0) { musT = 0.5; updateMusic(); } }
@@ -640,11 +786,21 @@ function frame(forceDt) {
     camera.position.add(new THREE.Vector3((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a));
     shake *= Math.pow(0.02, dt);
   }
-  renderer.render(scene, camera);
+  if (slowT > 0) { // 카메라를 살짝 밀었다가 돌아옴 (그릴 때만 옮기고 바로 되돌려 조작에 영향 없음)
+    saved ||= camera.position.clone();
+    const k = Math.sin(Math.PI * (1 - slowT / 0.6));
+    camera.position.lerp(controls.target, Math.min(0.2, (2 / Math.max(6, camD)) * k));
+    slowT = Math.max(0, slowT - dt);
+  }
+  if (!holdRender || forceDt) renderer.render(scene, camera);
   // 지도 라벨(HTML)은 카메라가 움직일 때만 매번, 멈춰 있으면 6프레임에 한 번 (폰에서 가장 무거운 부분)
   const moved = !camera.matrixWorld.equals(lastCamM); if (moved) lastCamM.copy(camera.matrixWorld);
   labFrame = (labFrame + 1) % 6;
-  if (forceDt || (moved ? labFrame % (IS_MOBILE ? 2 : 1) === 0 : labFrame === 0)) labels.render(scene, camera);
+  if (forceDt || (moved ? labFrame % (IS_MOBILE ? 2 : 1) === 0 : labFrame === 0)) {
+    // 바로 앞 renderer.render가 이미 행렬을 갱신했으므로 라벨 그리기에서는 다시 하지 않음 (예전엔 매번 두 번 계산)
+    if (holdRender && !forceDt) scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false; labels.render(scene, camera); scene.matrixWorldAutoUpdate = true;
+  }
   if (saved) camera.position.copy(saved);
 }
 let lastFrameT = 0;
@@ -668,21 +824,64 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
 });
 window.__sgj.fx = fx; window.__sgj.strikes = strikes;
 window.__sgj.finale = () => game.emit('over', { win: true });
+Object.defineProperties(window.__sgj, { meta: { get: () => meta }, goals: { get: () => goals }, campaign: { get: () => campaign } }); window.__sgj.advisorStats = advisorStats; window.__sgj.say = say; window.__sgj.ui = ui;
 window.__sgj.view = (x, z, d) => setView(x, z, d, false);
 window.__sgj.frame = (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(dt); };
 
 function updateLabels(camD) {
   // 점령지 국기: 가까이 볼 때 화면 근처 것만 (수백 개가 쌓이면 폰에서 크게 느려짐)
   const fr = camD * 1.1 + 3, tx = controls.target.x, tz = controls.target.z;
-  for (const g of occFlags.values()) g.visible = camD < 40 && Math.abs(g.position.x - tx) < fr && Math.abs(g.position.z - tz) < fr;
+  occRoot.visible = camD < 40;
+  if (occRoot.visible) for (const g of occFlags.values()) g.visible = Math.abs(g.position.x - tx) < fr && Math.abs(g.position.z - tz) < fr;
   for (const [id, v] of nationVis) {
     const n = game.nations.get(id);
     const pw = game.armyPow(n) * n.tech;
-    v.pw.textContent = pw >= 1000 ? (pw / 1000).toFixed(1) + 'k' : Math.round(pw);
+    const pwT = pw >= 1000 ? (pw / 1000).toFixed(1) + 'k' : String(Math.round(pw));
+    if (v.pwT !== pwT) { v.pwT = pwT; v.pw.textContent = pwT; } // 바뀔 때만 DOM에 씀
     const big = n.gdp * n.bal.eco;
     const show = n.isPlayer || (IS_MOBILE ? (camD < 30 || (camD < 70 && big > 400) || (camD < 50 && big > 100)) : (camD < 45 || (camD < 90 && big > 250) || (camD < 70 && big > 60)));
     v.lab.visible = show;
     v.g.visible = camD < 90 || n.isPlayer; // 멀리서는 도시 모형·국기 생략 (라벨만)
+  }
+  declutter();
+}
+
+// 이름표 겹침 정리: 화면에서 서로 겹치면 중요한 것(우리나라 > 큰 나라 > 부대 표식)만 남김
+// 크기는 처음 한 번만 재서 저장 (매번 재면 레이아웃 계산이 생겨 오히려 느려짐)
+const dcV = new THREE.Vector3();
+function labRect(obj, pad) {
+  const el = obj.element;
+  if (!el._w) { const w = el.offsetWidth, h = el.offsetHeight; if (!w) return null; el._w = w; el._h = h; }
+  obj.getWorldPosition(dcV).project(camera);
+  if (dcV.z > 1 || Math.abs(dcV.x) > 1.1 || Math.abs(dcV.y) > 1.1) return null;
+  const x = (dcV.x + 1) / 2 * lastW, y = (1 - dcV.y) / 2 * lastH, hw = el._w / 2 + pad, hh = el._h / 2 + pad;
+  return [x - hw, y - hh, x + hw, y + hh];
+}
+const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+const dcM = new THREE.Matrix4(); let dcT = 0;
+const dcSet = (el, on) => { if (el._dc !== on) { el._dc = on; el.classList.toggle('dc-hide', on); } }; // 바뀔 때만 DOM에 씀
+function declutter() {
+  // 카메라가 그대로면 1.2초에 한 번만 다시 계산
+  const now = performance.now();
+  if (dcM.equals(camera.matrixWorld) && now - dcT < 1200) return;
+  dcM.copy(camera.matrixWorld); dcT = now;
+  const placed = [], pad = IS_MOBILE ? 2 : 1;
+  const cand = [];
+  for (const [id, v] of nationVis) if (v.lab.visible) { const n = game.nations.get(id); cand.push([n.isPlayer ? 1e12 : n.gdp * n.bal.eco, v]); }
+  cand.sort((a, b) => b[0] - a[0]);
+  for (const [, v] of cand) {
+    const r = labRect(v.lab, pad);
+    const over = r && placed.some((q) => hit(r, q));
+    dcSet(v.lab.element, !!over);
+    if (r && !over) placed.push(r);
+  }
+  // 전선 부대 표식은 나라 이름표에 가리면 숨김 (서로 겹치는 표식끼리도 하나만)
+  if (warMap) for (const c of warMap.counters) {
+    if (!c.obj.visible) { c.hideOv = false; continue; }
+    const r = labRect(c.obj, 0);
+    c.hideOv = !!(r && placed.some((q) => hit(r, q)));
+    if (r && !c.hideOv) placed.push(r);
+    dcSet(c.obj.element, c.hideOv);
   }
 }
 

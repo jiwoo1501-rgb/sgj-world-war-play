@@ -30,7 +30,21 @@ export class FX {
     this.smoke.renderOrder = 2; this.fire.renderOrder = 3;
     scene.add(this.smoke, this.fire);
     // 조명 개수가 바뀌면 셰이더가 다시 컴파일되므로 고정 풀을 돌려쓴다
-    this.lights = Array.from({ length: 4 }, () => { const L = new THREE.PointLight(0xffa040, 0, 6, 2); scene.add(L); return { L, t: 0, max: 1, I: 0 }; });
+    // 7회차: 폭발 조명(점광원 4개)은 폭발이 없을 때도 땅·유닛의 모든 픽셀에서 계산돼 GPU를 잡아먹음(약 18%)
+    // → 땅에 깔리는 «불빛 번짐» 판으로 바꿈. 폭발이 있을 때 그 자리 작은 사각형만 그림.
+    this.lights = [];
+    const gc = document.createElement('canvas'); gc.width = gc.height = 64;
+    const g2 = gc.getContext('2d'); const gr = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,214,150,1)'); gr.addColorStop(0.25, 'rgba(255,160,64,0.75)'); gr.addColorStop(0.6, 'rgba(255,110,30,0.22)'); gr.addColorStop(1, 'rgba(255,90,20,0)');
+    g2.fillStyle = gr; g2.fillRect(0, 0, 64, 64);
+    const gtex = new THREE.CanvasTexture(gc); gtex.colorSpace = THREE.SRGBColorSpace;
+    const gGeo = new THREE.PlaneGeometry(1, 1); gGeo.rotateX(-Math.PI / 2);
+    this.glows = Array.from({ length: 8 }, (_, gi) => {
+      const m = new THREE.Mesh(gGeo, new THREE.MeshBasicMaterial({ map: gtex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      // 첫 판 하나만 늘 보이게 두고(쉴 때는 크기 0·투명) → 시작할 때 미리 컴파일되어 첫 폭발 때 멈추지 않음. 나머지는 쓸 때만 보임(같은 셰이더)
+      m.visible = gi === 0; m.scale.setScalar(1e-4); m.updateMatrix(); m.renderOrder = 1; m.matrixAutoUpdate = false; m.frustumCulled = false; scene.add(m);
+      return { m, t: 0, max: 1, I: 0 };
+    });
     this.li = 0;
     // 충격파 고리
     this.rings = Array.from({ length: 14 }, () => {
@@ -95,8 +109,9 @@ export class FX {
     }
     this.emit(1, x, y + 0.2, z, 0, 0.4, 0, 0.14, 1.6 * s); // 섬광 코어
     if (s >= 0.8) this.shockwave(x, y, z, s);
-    const fl = this.lights[this.li]; this.li = (this.li + 1) % this.lights.length;
-    fl.L.position.set(x, y + 0.6, z); fl.L.distance = 6 * s; fl.t = fl.max = 0.35; fl.I = 30 * s;
+    const fl = this.glows[this.li]; this.li = (this.li + 1) % this.glows.length;
+    const gs = 7 * s; fl.m.position.set(x, y + 0.04, z); fl.m.scale.set(gs, 1, gs); fl.m.updateMatrix();
+    fl.t = fl.max = 0.4; fl.I = Math.min(1, 0.75 * s + 0.25); fl.on = true; fl.m.visible = true;
   }
   muzzle(x, y, z) { this.emit(1, x, y, z, 0, 0.3, 0, 0.08, 0.25); }
   trail(x, y, z, big = false) {
@@ -168,6 +183,6 @@ export class FX {
       if (Math.random() < 0.4) this.emit(1, b.x + (Math.random() - 0.5) * 0.25 * b.s, b.y + 0.1, b.z + (Math.random() - 0.5) * 0.25 * b.s, 0, 0.5, 0, 0.3, 0.3 * b.s);
       return b.t > 0;
     });
-    for (const fl of this.lights) { fl.t = Math.max(0, fl.t - dt); fl.L.intensity = (fl.t / fl.max) * fl.I; }
+    for (const fl of this.glows) { if (!fl.on) continue; fl.t = Math.max(0, fl.t - dt); const k = fl.t / fl.max; fl.m.material.opacity = k * k * fl.I; if (fl.t <= 0) { fl.on = false; fl.m.scale.setScalar(1e-4); fl.m.updateMatrix(); fl.m.visible = fl === this.glows[0]; } }
   }
 }

@@ -46,6 +46,7 @@ export class Garrisons {
       towns.setMatrixAt(i, this.m4); towns.setColorAt(i, this.c.set(0xffffff));
       const d = document.createElement('div'); d.className = 'city-label'; d.textContent = c.name;
       const o = new CSS2DObject(d); o.position.set(c.x, this.deps.tY(c.idx) + 0.5, c.z); o.visible = false;
+      o.updateMatrix(); o.matrixAutoUpdate = false; // 도시 이름표는 움직이지 않음
       this.scene.add(o); c.label = o;
     });
     towns.count = this.cities.length; towns.castShadow = false; towns.receiveShadow = true;

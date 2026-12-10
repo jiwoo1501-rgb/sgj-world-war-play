@@ -1,3 +1,4 @@
+import { VOICE } from './voice-map.js'; // 녹음된 참모 대사(문장 → 파일 이름). tools/make_voice.mjs 가 만듦
 // 배경음악·효과음: 파일 없이 Web Audio로 실시간 합성
 // 음악은 D단조 전쟁 테마(현악 오스티나토 + 패드 + 타이코 + 스네어 + 금관), 전투 강도에 따라 층이 쌓인다.
 const PREF_KEY = 'sgj-audio-v1';
@@ -44,12 +45,16 @@ export class Sound {
     this.master.connect(comp).connect(c.destination);
     this.musicBus = c.createGain(); this.musicBus.connect(this.master);
     this.sfxBus = c.createGain(); this.sfxBus.connect(this.master);
-    this.reverb = c.createConvolver(); this.reverb.buffer = this.impulse(2.8);
+    this.reverb = c.createConvolver(); // 8회차: 잔향·잡음 버퍼(약 65만 개 값)를 첫 터치 안에서 다 만들면 폰에서 0.1초 넘게 멈춤 → 버퍼만 만들고 값은 쉬는 틈에 나눠 채움
+    this.fillQ = [];
     this.revGain = c.createGain(); this.revGain.gain.value = 0.35;
     this.reverb.connect(this.revGain).connect(this.master);
     this.noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
-    const d = this.noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const d = this.noiseBuf.getChannelData(0);
+    this.fillQ.push([(a, b) => { for (let i = a; i < b; i++) d[i] = Math.random() * 2 - 1; }, d.length]);
     this.ensureBuffers();
+    const ir = this.impulse(2.8); this.fillQ.push([ir.fill, ir.n, () => { this.reverb.buffer = ir.b; }]); // 잔향은 다 채운 뒤 붙임(붙일 때 값을 복사하므로)
+    this.runFill();
     this.loadSamples();
     this.applyPref();
     this.step = 0; this.nextT = c.currentTime + 0.1;
@@ -58,8 +63,16 @@ export class Sound {
 
   impulse(sec) {
     const c = this.ctx, n = c.sampleRate * sec, b = c.createBuffer(2, n, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6); }
-    return b;
+    const d0 = b.getChannelData(0), d1 = b.getChannelData(1);
+    return { b, n, fill: (a, e) => { for (let i = a; i < e; i++) { const k = Math.pow(1 - i / n, 2.6); d0[i] = (Math.random() * 2 - 1) * k; d1[i] = (Math.random() * 2 - 1) * k; } } };
+  }
+  // 큐: [채움 함수, 길이, (끝나면 부를 함수)] 묶음을 한 번에 2만 개씩, 화면을 멈추지 않게 이어서 채움
+  runFill() {
+    const q = this.fillQ; if (!q?.length && !this._job) return;
+    let job = this._job; if (!job) { const [fn, n, done] = q.shift(); job = this._job = { fn, n, done, i: 0 }; }
+    const e = Math.min(job.n, job.i + 20000); job.fn(job.i, e); job.i = e;
+    if (e >= job.n) { this._job = null; job.done?.(); }
+    if (q.length || this._job) setTimeout(() => this.runFill(), 0);
   }
 
   applyPref() {
@@ -142,11 +155,12 @@ export class Sound {
     this.brownBuf = c.createBuffer(1, n, c.sampleRate); this.pinkBuf = c.createBuffer(1, n, c.sampleRate);
     const br = this.brownBuf.getChannelData(0), pk = this.pinkBuf.getChannelData(0);
     let last = 0, b0 = 0, b1 = 0, b2 = 0;
-    for (let i = 0; i < n; i++) {
+    const fill = (a, e) => { for (let i = a; i < e; i++) {
       const w = Math.random() * 2 - 1;
       last = (last + 0.02 * w) / 1.02; br[i] = last * 3.5;
       b0 = 0.99765 * b0 + w * 0.099; b1 = 0.963 * b1 + w * 0.2965; b2 = 0.57 * b2 + w * 1.0526; pk[i] = (b0 + b1 + b2 + w * 0.1848) * 0.2;
-    }
+    } };
+    if (this.fillQ) this.fillQ.push([fill, n]); else fill(0, n);
     // 야외 메아리(산·건물 반사): 지연 + 피드백 + 고음 감쇠
     this.echoIn = c.createGain();
     const d = c.createDelay(1); d.delayTime.value = 0.29;
@@ -486,6 +500,37 @@ export class Sound {
     for (const [fr, dt] of [[880, 0.04], [1320, 0.09]]) {
       const s = c.createOscillator(); s.type = 'sine'; s.frequency.value = fr;
       const sg = c.createGain(); this.env(sg, t + dt, 0.003, 0.1, 0.12); s.connect(sg).connect(o); s.start(t + dt); s.stop(t + dt + 0.2);
+    }
+  }
+  // 10회차: 참모 말소리 — 캐릭터별 음높이의 짧은 삼각파 3~5음 (직접 합성, 파일 없음)
+  // 녹음된 참모 대사: 있으면 그 목소리를 틀고 true, 없으면 false(부르는 쪽이 talk() 삑삑 소리로 대신함)
+  voice(who, text) {
+    const id = VOICE[text]; if (!id || !this.ctx || this.pref.muted) return false;
+    const V = this.vbuf || (this.vbuf = {});
+    const go = (buf) => {
+      try { this.vsrc?.stop(); } catch (e) {}
+      const c = this.ctx, s = c.createBufferSource(); s.buffer = buf; s.playbackRate.value = { gen: 0.95, fin: 1.05, spy: 1 }[who] || 1;
+      const g = c.createGain(); g.gain.value = 1.6; s.connect(g).connect(this.sfxBus); s.start(); this.vsrc = s;
+    };
+    const b = V[id];
+    if (b && b !== 1) { go(b); return true; }
+    if (!b) {
+      V[id] = 1;
+      fetch(`voice/${id}.m4a`).then((r) => { if (!r.ok) throw 0; return r.arrayBuffer(); })
+        .then((a) => new Promise((ok, no) => this.ctx.decodeAudioData(a, ok, no)))
+        .then((buf) => { V[id] = buf; go(buf); }).catch(() => { delete V[id]; });
+    }
+    return true;
+  }
+  talk(who) {
+    if (!this.ok('talk', 0.4)) return;
+    const V = { gen: [150, 4, 0.95], dip: [300, 4, 1.12], fin: [235, 5, 1.2], spy: [190, 3, 1.0] }[who] || [220, 4, 1];
+    const c = this.ctx, t = c.currentTime, o = this.out(this.sfxBus, 0, 0.05);
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = V[0] * 3.2; f.Q.value = 0.8; f.connect(o);
+    for (let i = 0; i < V[1]; i++) {
+      const at = t + i * 0.075, fr = V[0] * (1 + ((i * 7 + V[1]) % 5 - 2) * 0.07) * (i === V[1] - 1 ? V[2] : 1);
+      const s = c.createOscillator(); s.type = 'triangle'; s.frequency.setValueAtTime(fr, at); s.frequency.linearRampToValueAtTime(fr * 0.94, at + 0.06);
+      const g = c.createGain(); this.env(g, at, 0.006, 0.16, 0.055); s.connect(g).connect(f); s.start(at); s.stop(at + 0.09);
     }
   }
   error() {

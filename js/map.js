@@ -60,13 +60,15 @@ export class WorldMap {
       fragmentShader: noiseChunk + `
         uniform float uTime; varying vec2 vP;
         void main(){
-          vec2 p = vP * 0.35;
-          float n = fbmT(p + vec2(uTime*0.05, uTime*0.03));
-          float n2 = vnT(p*2.7 - vec2(uTime*0.08, -uTime*0.04));
-          vec3 deep = vec3(0.03,0.12,0.24), shallow = vec3(0.06,0.27,0.42);
-          vec3 c = mix(deep, shallow, n*0.9);
-          float caust = smoothstep(0.62, 0.78, n2) * 0.18;
-          c += vec3(0.5,0.75,0.9) * caust;
+          // 큰 너울(아주 느림) + 잔물결 두 겹. 경계가 딱 끊기는 얼룩 대신 부드러운 명암만 남김
+          float swell = fbmT(vP * 0.06 + vec2(uTime*0.006, uTime*0.004));
+          float mid = fbmT(vP * 0.22 + vec2(-uTime*0.02, uTime*0.015));
+          float r1 = vnT(vP * 1.1 + vec2(uTime*0.09, -uTime*0.05));
+          float r2 = vnT(vP * 1.7 - vec2(uTime*0.07, uTime*0.08));
+          vec3 deep = vec3(0.025,0.10,0.20), shallow = vec3(0.05,0.22,0.36);
+          vec3 c = mix(deep, shallow, smoothstep(0.2, 0.85, swell * 0.7 + mid * 0.3));
+          float glint = pow(max(0.0, 1.0 - abs(r1 - r2) * 3.0), 6.0) * 0.07;   // 물결이 겹치는 곳만 은은하게 반짝임
+          c += vec3(0.45,0.65,0.8) * glint * (0.4 + mid);
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -103,10 +105,24 @@ export class WorldMap {
     this.colTex.colorSpace = THREE.SRGBColorSpace; this.colTex.needsUpdate = true;
     this.cur = Array.from({ length: N }, () => new THREE.Color(0x888888)); // 현재 표시 색 (깜빡임 전환용)
     this.tweens = new Map();
-    const ek = (a, b, c2, d) => { const k1 = a + ',' + b, k2 = c2 + ',' + d; return k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1; };
     // 변 공유 수: 1이면 해안(옆면·진한 선), 2 이상이면 이웃 지방과의 경계
-    this.edgeOwners = new Map();
-    P.forEach((p, i) => { for (const r of p.rings) for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length; const e = ek(r[k], r[k + 1], r[j], r[j + 1]); const o = this.edgeOwners.get(e); if (o) o.push(i); else this.edgeOwners.set(e, [i]); } });
+    // 9회차: 문자열 열쇠(«x,y|x,y» 19만 개)를 숫자 열쇠로 — 휴대폰(CPU 4배 느림) 로딩 직후 0.8초 멈춤의 대부분
+    //  꼭짓점 = 100배 정수 좌표 → 작은 번호, 변 = 두 꼭짓점 번호(작은 쪽 먼저)로 숫자 하나
+    const vid = new Map(); let nv = 0;
+    const V = (x, y) => { const k = Math.round(x * 100) * 4194304 + Math.round(y * 100); let v = vid.get(k); if (v === undefined) { v = nv++; vid.set(k, v); } return v; };
+    const eIdx = new Map(), E = this.edges = { x1: [], z1: [], x2: [], z2: [], o1: [], o2: [], n: [] };
+    this.provEdges = P.map((p, i) => {
+      const out = [];
+      for (const r of p.rings) for (let k = 0; k < r.length; k += 2) {
+        const j = (k + 2) % r.length; const a = V(r[k], r[k + 1]), b = V(r[j], r[j + 1]);
+        const key = a < b ? a * 2097152 + b : b * 2097152 + a;
+        let e = eIdx.get(key);
+        if (e === undefined) { e = E.n.length; eIdx.set(key, e); E.x1.push(r[k]); E.z1.push(r[k + 1]); E.x2.push(r[j]); E.z2.push(r[j + 1]); E.o1.push(i); E.o2.push(-1); E.n.push(1); }
+        else { if (E.n[e] === 1) E.o2[e] = i; E.n[e]++; }
+        out.push(e);
+      }
+      return out;
+    });
     const pos = [], nor = [], prov = [];
     P.forEach((p, i) => {
       // 윗면: 조각(바깥 고리 + 구멍)마다 삼각분할
@@ -123,9 +139,10 @@ export class WorldMap {
         }
       }
       // 옆면: 해안(공유되지 않은 변)만
+      let ei = 0; const pe = this.provEdges[i];
       for (const r of p.rings) for (let k = 0; k < r.length; k += 2) {
         const j = (k + 2) % r.length;
-        if (this.edgeOwners.get(ek(r[k], r[k + 1], r[j], r[j + 1])).length !== 1) continue;
+        if (E.n[pe[ei++]] !== 1) continue;
         const x1 = r[k], z1 = r[k + 1], x2 = r[j], z2 = r[j + 1];
         let nx = z2 - z1, nz = -(x2 - x1); const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
         for (const [x, y, z] of [[x1, 0, z1], [x2, 0, z2], [x2, LAND_H, z2], [x1, 0, z1], [x2, LAND_H, z2], [x1, LAND_H, z1]]) { pos.push(x, y, z); nor.push(nx, 0, nz); prov.push(i); }
@@ -206,9 +223,10 @@ export class WorldMap {
   buildBorders() {
     // 나라 경계·해안(진하게) + 같은 나라 안 지방 경계(옅게) — 모두 지방 테두리에서 계산하므로 서로 딱 맞음
     const P = this.world.provinces, cpts = [], ppts = [], y = LAND_H + 0.004;
-    for (const [e, owners] of this.edgeOwners) {
-      const [a, b] = e.split('|'); const [x1, z1] = a.split(',').map(Number), [x2, z2] = b.split(',').map(Number);
-      const country = owners.length === 1 || P[owners[0]].c !== P[owners[1]].c;
+    const E = this.edges;
+    for (let e = 0; e < E.n.length; e++) {
+      const x1 = E.x1[e], z1 = E.z1[e], x2 = E.x2[e], z2 = E.z2[e];
+      const country = E.n[e] === 1 || P[E.o1[e]].c !== P[E.o2[e]].c;
       (country ? cpts : ppts).push(x1, country ? y : y - 0.001, z1, x2, country ? y : y - 0.001, z2);
     }
     const mk = (pts, color, opacity) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity })); };
@@ -276,6 +294,7 @@ export class WorldMap {
     for (const [name, lon, lat] of seas) {
       const d = document.createElement('div'); d.className = 'sea-label'; d.textContent = name;
       const o = new CSS2DObject(d); const [x, y] = project(lon, lat); o.position.set(x, 0.1, y);
+      o.updateMatrix(); o.matrixAutoUpdate = false;
       this.group.add(o);
     }
   }

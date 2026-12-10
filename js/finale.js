@@ -1,12 +1,14 @@
 // 세계 정복 피날레: 승리한 지도자 대관식 → 업적 → 각국 지도자 복종 의식 → 불꽃놀이
 import { leaderOf, leaderPhoto } from './leaders.js';
+import { leaderMedal } from './portraits.js';
+import { leaderTitle } from './personas.js';
 
 const wait = (ms, skip) => new Promise((r) => { const t = setTimeout(r, ms); skip.list.push(() => { clearTimeout(t); r(); }); });
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const CROWN = `<svg class="fn-crown" viewBox="0 0 120 70"><path d="M8,62 L4,16 L32,38 L60,6 L88,38 L116,16 L112,62Z" fill="#f2d88f" stroke="#7a5a1e" stroke-width="4" stroke-linejoin="round"/><rect x="8" y="56" width="104" height="10" rx="3" fill="#c9a45c" stroke="#7a5a1e" stroke-width="3"/><circle cx="60" cy="40" r="7" fill="#e0403a" stroke="#7a5a1e" stroke-width="2"/><circle cx="30" cy="48" r="5" fill="#3d8bff" stroke="#7a5a1e" stroke-width="2"/><circle cx="90" cy="48" r="5" fill="#3d8bff" stroke="#7a5a1e" stroke-width="2"/><circle cx="4" cy="16" r="5" fill="#f2d88f" stroke="#7a5a1e" stroke-width="2"/><circle cx="60" cy="6" r="5" fill="#f2d88f" stroke="#7a5a1e" stroke-width="2"/><circle cx="116" cy="16" r="5" fill="#f2d88f" stroke="#7a5a1e" stroke-width="2"/></svg>`;
 
-// 초상: 사진이 있으면 사진, 없으면 국기
-const face = (n, cls) => leaderPhoto(n.id, cls) || `<span class="${cls} fn-flagface">${n.flag}</span>`;
+// 초상: (개인판) 사진이 있으면 사진, 없으면 가상 지도자 메달 — 10회차: 국기 동그라미 대신 직접 그린 초상
+const face = (n, cls) => leaderPhoto(n.id, cls) || `<span class="${cls} fn-medal">${leaderMedal(n, 96)}</span>`;
 
 export function playFinale({ game, me, stats, day, sound, mobile }) {
   return new Promise((done) => {
@@ -23,11 +25,11 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
     const owned = game.owned(me.id).length;
     const share = (game.gdpShare(me.id) * 100).toFixed(1);
     const deeds = [
-      ['🌏', `${Math.floor(day)}일 만에 세계 통일`, `세계 경제의 ${share}%를 손에 넣었습니다`],
-      ['🏰', `${owned.toLocaleString()}개 지방 통치`, `전쟁으로 ${stats.captured.toLocaleString()}개 지방을 점령했습니다`],
-      ['👑', `${capCaught.length}개국 수도 함락`, biggest.length ? `${biggest.map((n) => n.name).join(' · ')} 정복` : '적의 심장부를 무너뜨렸습니다'],
-      ['⚔️', `출정 ${stats.battles.toLocaleString()}회`, `방어 성공 ${stats.repelled.toLocaleString()}회 · 멸망시킨 나라 ${stats.eliminated}개`],
-      ['🎖️', `병력 ${Math.round(stats.built).toLocaleString()} 양성`, '역사상 가장 강한 군대를 길렀습니다'],
+      ['terr', `${Math.floor(day)}일 만에 세계 통일`, `세계 경제의 ${share}%를 손에 넣었습니다`],
+      ['capitol', `${owned.toLocaleString()}개 지방 통치`, `전쟁으로 ${stats.captured.toLocaleString()}개 지방을 점령했습니다`],
+      ['cflag', `${capCaught.length}개국 수도 함락`, biggest.length ? `${biggest.map((n) => n.name).join(' · ')} 정복` : '적의 심장부를 무너뜨렸습니다'],
+      ['power', `출정 ${stats.battles.toLocaleString()}회`, `방어 성공 ${stats.repelled.toLocaleString()}회 · 멸망시킨 나라 ${stats.eliminated}개`],
+      ['medal', `병력 ${Math.round(stats.built).toLocaleString()} 양성`, '역사상 가장 강한 군대를 길렀습니다'],
     ];
 
     // 충성을 맹세하는 나라: 경제 규모 순 (개인판은 사진 있는 지도자 우선, 판매판은 국기·국명만 — 실존 인물 비표시)
@@ -48,10 +50,10 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
           <div class="fn-name">${esc(title)}</div>
           <div class="fn-sub">${me.flag} ${esc(me.name)} · 세계 정복 군주</div>
         </div>
-        <ul class="fn-deeds">${deeds.map(([i, h, s]) => `<li><i>${i}</i><div><b>${esc(h)}</b><small>${esc(s)}</small></div></li>`).join('')}</ul>
+        <ul class="fn-deeds">${deeds.map(([i, h, s]) => `<li><svg class="ic fn-ic"><use href="#i-${i}"></use></svg><div><b>${esc(h)}</b><small>${esc(s)}</small></div></li>`).join('')}</ul>
         <div class="fn-court">
           <div class="fn-oath"></div>
-          <div class="fn-vassals">${vassals.map((n) => { const l = leaderOf(n.id); return `<div class="fn-v"><div class="fn-body">${face(n, 'fn-vface')}<span class="fn-knee"></span></div><b>${l ? `${n.flag} ${esc(l[1])}` : esc(n.name)}</b><small>${esc(l ? `${n.name} ${l[0]}` : '사절단')}</small></div>`; }).join('')}</div>
+          <div class="fn-vassals">${vassals.map((n) => { const l = leaderOf(n.id); return `<div class="fn-v"><div class="fn-body">${face(n, 'fn-vface')}<span class="fn-knee"></span></div><b>${l ? `${n.flag} ${esc(l[1])}` : `${n.flag} ${esc(n.name)}`}</b><small>${esc(l ? `${n.name} ${l[0]}` : leaderTitle(n))}</small></div>`; }).join('')}</div>
         </div>
         <div class="fn-end"><button class="primary fn-go">전쟁 기록 보기</button></div>
       </div>`;
@@ -96,7 +98,7 @@ export function playFinale({ game, me, stats, day, sound, mobile }) {
       const lis = el.querySelectorAll('.fn-deeds li');
       for (const li of lis) { if (skip.on) return; li.classList.add('on'); li.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); sound?.medal?.(); await wait(650, skip); }
       await wait(1400, skip); step('s4');
-      $('.fn-oath').textContent = L ? `세계 각국 지도자들이 ${who} 황제 앞에 무릎을 꿇습니다` : `세계 각국 사절단이 ${who} 황제 앞에 예를 갖춥니다`;
+      $('.fn-oath').textContent = `세계 각국 지도자들이 ${who} 황제 앞에 무릎을 꿇습니다`;
       await wait(1200, skip);
       const vs = el.querySelectorAll('.fn-v');
       for (let i = 0; i < vs.length; i++) {

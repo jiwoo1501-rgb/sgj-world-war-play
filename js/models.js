@@ -786,6 +786,7 @@ export function makeInstanced(type, max, nid, lod = false) {
 // 펄럭이는 국기 (정점 셰이더)
 const flagMats = new Map();
 export const flagTime = { value: 0 };
+const FLAG_GEO = new THREE.PlaneGeometry(0.5, 0.3, 10, 1).translate(0.25, 0, 0);
 export function makeFlag(color) {
   if (!flagMats.has(color)) {
     const mat = new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide, roughness: 0.8 });
@@ -796,9 +797,8 @@ export function makeFlag(color) {
     };
     flagMats.set(color, mat);
   }
-  const g = new THREE.PlaneGeometry(0.5, 0.3, 10, 1);
-  g.translate(0.25, 0, 0);
-  const m = new THREE.Mesh(g, flagMats.get(color));
+  // 6회차: 깃발 모양은 모든 국기가 같으므로 하나를 같이 씀 (예전엔 점령지마다 새로 만들고 바뀔 때 지우지 않아 그래픽 메모리가 계속 늘었음)
+  const m = new THREE.Mesh(FLAG_GEO, flagMats.get(color));
   m.castShadow = true;
   return m;
 }
